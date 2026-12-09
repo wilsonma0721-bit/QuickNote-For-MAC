@@ -28,7 +28,7 @@ final class NoteContentView: NSView {
 
     private let effectView = NSVisualEffectView()
     private let shelfView = FileShelfView()
-    private let shelfHeader = NSTextField(labelWithString: "臨時工作區")
+    private let shelfHeader = NSTextField(labelWithString: "File Shelf")
     private var shelfHeightConstraint: NSLayoutConstraint!
     private var divider: SplitDividerView?
     private var alphaSlider: AlphaSlider!
@@ -116,7 +116,7 @@ final class NoteContentView: NSView {
 
     /// 純 AppKit 工具列：標題 + 透明度滑桿 + 三個 SF Symbol 按鈕
     private func setupToolbar() {
-        let title = PassthroughLabel(labelWithString: "筆記")
+        let title = PassthroughLabel(labelWithString: "Quick Note")
         title.font = .systemFont(ofSize: 11, weight: .semibold)
         title.textColor = .secondaryLabelColor
         titleLabel = title
@@ -154,7 +154,11 @@ final class NoteContentView: NSView {
         spacer.translatesAutoresizingMaskIntoConstraints = false
         spacer.widthAnchor.constraint(greaterThanOrEqualToConstant: 8).isActive = true
 
-        let stack = PassthroughStackView(views: [title, alphaSlider, spacer,
+        let leadGap = PassthroughView()
+        leadGap.translatesAutoresizingMaskIntoConstraints = false
+        leadGap.widthAnchor.constraint(equalToConstant: 14).isActive = true
+
+        let stack = PassthroughStackView(views: [title, leadGap, alphaSlider, spacer,
                                         settingsButton, copyButton, clearButton])
         stack.orientation = .horizontal
         stack.spacing = 8
@@ -167,8 +171,10 @@ final class NoteContentView: NSView {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             stack.heightAnchor.constraint(equalToConstant: 24),
-            // 移除三個功能圖示後：滑桿吃滿剩餘寬度，更長更精準
+            // 滑桿約面板一半寬（360pt 面板 → 180pt），左側留白，右側 spacer 吸收剩餘
             alphaSlider.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
+            alphaSlider.widthAnchor.constraint(lessThanOrEqualToConstant: 180),
+            alphaSlider.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.5, constant: 0).withPriority(.defaultHigh),
         ])
     }
 
@@ -243,7 +249,7 @@ final class NoteContentView: NSView {
         titleLabel.stringValue = text
         titleLabel.textColor = color
         let work = DispatchWorkItem { [weak self] in
-            self?.titleLabel.stringValue = "筆記"
+            self?.titleLabel.stringValue = "Quick Note"
             self?.titleLabel.textColor = .secondaryLabelColor
         }
         titleResetWork = work
@@ -765,5 +771,14 @@ final class AlphaSlider: NSSlider {
         }
         super.mouseDown(with: event)
         refreshTooltip()
+    }
+}
+
+// MARK: - 約束優先級小工具
+
+private extension NSLayoutConstraint {
+    func withPriority(_ p: NSLayoutConstraint.Priority) -> NSLayoutConstraint {
+        priority = p
+        return self
     }
 }
