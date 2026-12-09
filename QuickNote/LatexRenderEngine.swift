@@ -689,6 +689,8 @@ enum LatexRenderEngine {
                 for (let r of rawRows) {
                   r = r.trim();
                   if (!r) continue;
+                  // 先記錄「行首」狀態再清除命令：先刪後測會令 /^\\(cmidrule|cline)/ 永遠 false（死分支）
+                  const startsWithCmid = /^\\(cmidrule|cline)\b/.test(r);
                   // cmidrule(lr){a-b} / cline{a-b}：提取範圍後清理，不洩漏進單元格
                   const cmRanges = [];
                   r = r.replace(/\\cmidrule(?:\([^)]*\))?\{(\d+)-(\d+)\}|\\cline\{(\d+)-(\d+)\}/g,
@@ -708,7 +710,7 @@ enum LatexRenderEngine {
                     pendingTopRule = true;
                   }
                   // 行首 cmidrule / cline 語義同 midrule：畫在「上一行」底部，不綁當前行
-                  if (/^\\(cmidrule|cline)\b/.test(r) && parsedRows.length > 0 && cmRanges.length) {
+                  if (startsWithCmid && parsedRows.length > 0 && cmRanges.length) {
                     const prev = parsedRows[parsedRows.length - 1];
                     prev.cmid = (prev.cmid || []).concat(cmRanges);
                     cmRanges.length = 0;

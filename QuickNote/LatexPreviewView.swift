@@ -314,8 +314,10 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
                       target.classList.toggle("dark-scroll", document.body.classList.contains("dark"));
                     }
                   }
-                  if (sbHideTimer) { clearTimeout(sbHideTimer); sbHideTimer = null; }
-                  if (!sbPointerDown) sbArmHide();
+                  // 無條件重設 800ms 自動隱藏：WebKit 原生滾動條拖拽會吞掉 mouseup/pointerup，
+                  // 若按壓期間不armed，sbPointerDown 卡 true 後滾動條將深色常駐。
+                  // 現在只要 800ms 內無新滾動事件必自動隱藏，與按壓狀態無關
+                  sbArmHide();
                 }
                 function sbArmHide() {
                   if (sbHideTimer) clearTimeout(sbHideTimer);
@@ -323,7 +325,7 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
                     document.querySelectorAll(".sb-active").forEach(e => e.classList.remove("sb-active"));
                     document.documentElement.classList.remove("sb-active", "dark-scroll");
                     sbHideTimer = null;
-                  }, 700);
+                  }, 800);
                 }
                 window.addEventListener("scroll", (e) => {
                   sbShow(e.target);
@@ -349,6 +351,16 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
                 window.addEventListener("mouseup", sbRelease, { capture: true, passive: true });
                 window.addEventListener("blur", sbRelease);
                 document.addEventListener("mouseleave", sbRelease);
+                // 自癒：原生滾動條拖拽吞掉 up 事件後，下一次移動時 buttons===0
+                // 即證明按鍵早已鬆開 → 立即復位，杜絕 sbPointerDown 永久卡 true
+                function sbSelfHeal(e) {
+                  if (sbPointerDown && e.buttons === 0) {
+                    sbPointerDown = false;
+                    sbArmHide();
+                  }
+                }
+                window.addEventListener("mousemove", sbSelfHeal, { capture: true, passive: true });
+                window.addEventListener("pointermove", sbSelfHeal, { capture: true, passive: true });
 
                 // ── 宿主狀態：只保留最新 pending；引擎就緒前絕不出半成品 ──
                 let engineReady = false;

@@ -15,9 +15,10 @@ import Carbon.HIToolbox   // kVK_Return 等硬體鍵碼
 final class FloatingPanel: NSPanel {
 
     init(contentRect: NSRect) {
+        // 不含 .resizable：原生邊框縮放會截胡事件並與 Auto Layout 打架，
+        // 八方向縮放 100% 由 EdgeResizeContainerView 統一接管
         super.init(contentRect: contentRect,
                    styleMask: [.borderless,
-                               .resizable,
                                .nonactivatingPanel],
                    backing: .buffered,
                    defer: false)
@@ -199,8 +200,8 @@ struct ResizeEdges: OptionSet {
 /// ・拖曳全程螢幕全域座標，對角邊緣固定錨點 + clamp → 撞最小尺寸不漂移
 final class EdgeResizeContainerView: NSView {
 
-    private static let edgeWidth: CGFloat = 6      // 四邊感應寬
-    private static let cornerSize: CGFloat = 12    // 四角感應正方形（優先判定）
+    private static let edgeWidth: CGFloat = 8      // 四邊感應寬
+    private static let cornerSize: CGFloat = 14    // 四角感應正方形（優先判定）
 
     private var activeEdges: ResizeEdges = []
     private var resizing = false

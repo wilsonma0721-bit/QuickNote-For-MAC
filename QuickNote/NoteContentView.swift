@@ -119,8 +119,9 @@ final class NoteContentView: NSView {
         let title = PassthroughLabel(labelWithString: "Quick Note")
         title.font = .systemFont(ofSize: 11, weight: .semibold)
         title.textColor = .secondaryLabelColor
-        // 窄視窗下標題（含 flashTitle 提示文案）截斷顯示，不撐寬視窗
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // 260 > 滑桿偏好寬度(250)：窄視窗先縮滑桿，再截斷標題，
+        // 避免同優先級爭搶寬度造成 ambiguous layout；仍低於 windowSizeStayPut(500)。
+        title.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(260), for: .horizontal)
         title.lineBreakMode = .byTruncatingTail
         titleLabel = title
 
@@ -152,34 +153,33 @@ final class NoteContentView: NSView {
         // 匯出 MD / 匯出 PDF / LaTeX 預覽：頂欄圖示已移除（界面精簡），
         // 功能全數保留，快捷鍵可在「快捷鍵設定」自訂
 
-        let spacer = PassthroughView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        spacer.translatesAutoresizingMaskIntoConstraints = false
-        spacer.widthAnchor.constraint(greaterThanOrEqualToConstant: 8).isActive = true
-
-        let leadGap = PassthroughView()
-        leadGap.translatesAutoresizingMaskIntoConstraints = false
-        leadGap.widthAnchor.constraint(equalToConstant: 14).isActive = true
-
-        let stack = PassthroughStackView(views: [title, leadGap, alphaSlider, spacer,
-                                        settingsButton, copyButton, clearButton])
-        stack.orientation = .horizontal
-        stack.spacing = 8
-        stack.alignment = .centerY
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        // 掛進拖拽視圖（而非兄弟視圖）：空白點擊落到 TitleBarDragView.mouseDown
-        titleDragView.addSubview(stack)
+        // 頂欄乾淨重構：無 NSStackView、無任何子視圖反指窗口寬度的比例約束。
+        // 控件直接掛 titleDragView（空白點擊仍落到 TitleBarDragView.mouseDown），
+        // 全部用相對 titleDragView 的直接約束 → 280–1200pt 任意橫向拉伸零阻力
+        for v in [title, alphaSlider, settingsButton, copyButton, clearButton] as [NSView] {
+            // 直接約束佈局的控件全部關閉 autoresizing mask，尤其標題不可漏設，
+            // 否則初始 frame 轉成的約束會與 leading / centerY 衝突，造成文字漂移。
+            v.translatesAutoresizingMaskIntoConstraints = false
+            titleDragView.addSubview(v)
+        }
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            stack.heightAnchor.constraint(equalToConstant: 24),
-            // 滑桿約面板 40% 寬（360pt 面板 → 144pt），左側留白，右側 spacer 吸收剩餘。
-            // 比例約束優先級 400 < windowSizeStayPut(500)：Auto Layout 絕不反向拉扯視窗寬度；
-            // 最小寬 48pt 保證頂欄最小總寬 < FloatingPanel.minSize.width(280)，縮到最窄零衝突
+            title.leadingAnchor.constraint(equalTo: titleDragView.leadingAnchor, constant: 12),
+            title.centerYAnchor.constraint(equalTo: titleDragView.centerYAnchor),
+
+            clearButton.trailingAnchor.constraint(equalTo: titleDragView.trailingAnchor, constant: -12),
+            clearButton.centerYAnchor.constraint(equalTo: titleDragView.centerYAnchor),
+            copyButton.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -8),
+            copyButton.centerYAnchor.constraint(equalTo: titleDragView.centerYAnchor),
+            settingsButton.trailingAnchor.constraint(equalTo: copyButton.leadingAnchor, constant: -8),
+            settingsButton.centerYAnchor.constraint(equalTo: titleDragView.centerYAnchor),
+
+            alphaSlider.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 12),
+            alphaSlider.centerYAnchor.constraint(equalTo: titleDragView.centerYAnchor),
+            alphaSlider.trailingAnchor.constraint(lessThanOrEqualTo: settingsButton.leadingAnchor, constant: -10),
             alphaSlider.widthAnchor.constraint(greaterThanOrEqualToConstant: 48),
-            alphaSlider.widthAnchor.constraint(lessThanOrEqualToConstant: 180),
-            alphaSlider.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.4, constant: 0).withPriority(NSLayoutConstraint.Priority(400)),
+            alphaSlider.widthAnchor.constraint(lessThanOrEqualToConstant: 160),
+            // 120pt 僅初始偏好（250）：絕不抵抗窗口放大或縮小
+            alphaSlider.widthAnchor.constraint(equalToConstant: 120).withPriority(NSLayoutConstraint.Priority(250)),
         ])
     }
 
@@ -739,22 +739,9 @@ extension NoteContentView: NSTextViewDelegate {
 
 // MARK: - 鼠標穿透輔助（標題列空白點擊直達 TitleBarDragView）
 
-/// 空白間隙：不攔截任何鼠標命中
-final class PassthroughView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
 /// 標題文字：視覺保留、點擊穿透
 final class PassthroughLabel: NSTextField {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-/// 工具列容器：自身空白區域穿透，子控件（按鈕/滑桿）照常命中
-final class PassthroughStackView: NSStackView {
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let hit = super.hitTest(point)
-        return hit === self ? nil : hit
-    }
 }
 
 // MARK: - 透明度滑桿（Hover 顯示百分比；雙擊恢復預設，無額外按鈕）

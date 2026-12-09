@@ -42,12 +42,22 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
 
         contentView.delegate = self
 
-        // 八方向縮放容器包住內容視圖（邊 6pt / 角 12×12 熱區）
+        // 八方向縮放容器包住內容視圖（邊 8pt / 角 14×14 熱區）
         let container = EdgeResizeContainerView(frame: NSRect(origin: .zero, size: frame.size))
-        contentView.frame = container.bounds
-        contentView.autoresizingMask = [.width, .height]
+        // 純 Auto Layout 掛載（不再混用 autoresizingMask）：setFrame 後四邊約束
+        // 跟隨容器，無任何約束把寬度拉回原值
+        contentView.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(contentView)
+        NSLayoutConstraint.activate([
+            contentView.topAnchor.constraint(equalTo: container.topAnchor),
+            contentView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            contentView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            contentView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        ])
         panel.contentView = container
+        // 內容尺寸上下限與 panel.minSize/maxSize 一致（邊框less下兩者等價，顯式對齊防歧義）
+        panel.contentMinSize = NSSize(width: 280, height: 320)
+        panel.contentMaxSize = NSSize(width: 1200, height: 1600)
 
         // 邊角縮放結束 → 立即持久化完整 frame
         panel.onEdgeResizeEnded = { [weak self] in
