@@ -232,7 +232,13 @@ final class PDFExporter: NSObject, WKNavigationDelegate, WKScriptMessageHandler 
                   pre { background: #f6f8fa; padding: 10px 14px; border-radius: 5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; overflow-x: auto; }
                   code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
                   pre code { background: none; padding: 0; }
+                  /* 公式編號防重疊：與預覽共用 max-content + :has(> .tag) 策略 */
+                  .ltx-eq-wrap { display: block; width: 100%; break-inside: avoid; }
                   .katex-display { margin: 1.1em 0; overflow-x: auto; overflow-y: hidden; }
+                  .katex-display > .katex { display: block; min-width: 100%; width: max-content; }
+                  .katex-display > .katex > .katex-html { display: block; position: relative; min-width: 100%; width: max-content; }
+                  .katex-display > .katex > .katex-html:has(> .tag) { padding-left: 3.4em; padding-right: 3.4em; }
+                  .katex-display > .katex > .katex-html > .tag { padding-right: 4px; white-space: nowrap; }
                   .ltx-footnotes { margin-top: 2.2em; padding-top: 0.6em; border-top: 1px solid #cbd5e1; font-size: 0.86em; color: #475569; }
                   .ltx-bib { margin-top: 1.6em; }
                   .ltx-bibitem { margin-bottom: 0.4em; padding-left: 2.2em; text-indent: -2.2em; }
@@ -265,15 +271,26 @@ final class PDFExporter: NSObject, WKNavigationDelegate, WKScriptMessageHandler 
                   bridge.postMessage({ status: "ready", height: h });
                 }
 
-                async function reportReady() {
-                  if (document.fonts && document.fonts.ready) {
-                    await Promise.race([
-                      document.fonts.ready,
-                      new Promise((r) => setTimeout(r, 3000))
-                    ]);
+                  async function reportReady() {
+                    if (document.fonts && document.fonts.ready) {
+                      await Promise.race([
+                        document.fonts.ready,
+                        new Promise((r) => setTimeout(r, 3000))
+                      ]);
+                    }
+                    setTimeout(finishMeasure, 80);
                   }
-                  setTimeout(finishMeasure, 80);
-                }
+
+                  // 與預覽一致：超長自訂 \tag{...} 按實際像素撐開右側安全區。
+                  function fitEquationTags() {
+                    document.querySelectorAll(".katex-display > .katex > .katex-html > .tag").forEach(tagEl => {
+                      const htmlEl = tagEl.parentElement;
+                      const tagW = Math.ceil(tagEl.getBoundingClientRect().width);
+                      if (htmlEl && tagW > 40) {
+                        htmlEl.style.paddingRight = (tagW + 16) + "px";
+                      }
+                    });
+                  }
 
         (async function() {
                   try {
@@ -310,6 +327,7 @@ final class PDFExporter: NSObject, WKNavigationDelegate, WKScriptMessageHandler 
                     const hasKatex = katexOK && cssOK && typeof katex !== "undefined";
                     document.getElementById("content").innerHTML =
                       renderMarkdownAndLatex(RAW_MD, hasKatex);
+                    fitEquationTags();
                     await reportReady();
                   } catch (err) {
                     // 渲染異常也降級純文字，不讓使用者拿到嗶聲

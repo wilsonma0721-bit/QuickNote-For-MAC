@@ -353,7 +353,9 @@ enum LatexRenderEngine {
                     })
                   : (mathFallback ? mathFallback(processed, displayMode) : `<code>${escapeHTML(processed)}</code>`);
 
-                const wrapped = anchorId ? `<span id="${anchorId}">${html}</span>` : html;
+                // 塊級包裹：避免 inline span 包住 katex-display 造成 WebKit .reflow
+                // 與頁內錨點百分比定位偏差；同時作為 :has(> .tag) 的穩定外層。
+                const wrapped = anchorId ? `<div id="${anchorId}" class="ltx-eq-wrap">${html}</div>` : html;
                 const token = `ZXQMATH${mathStore.length}ZXQ`;
                 mathStore.push(wrapped);
                 return token;

@@ -105,11 +105,19 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
 
         let wv = WKWebView(frame: bounds, configuration: config)
         wv.navigationDelegate = self
-        wv.autoresizingMask = [.width, .height]
+        // 純 Auto Layout：自訂無邊框視窗高頻 setFrame 時，WebKit 視口四邊即時同步，
+        // 不再混用 autoresizingMask 與父層約束造成短暫尺寸落差。
+        wv.translatesAutoresizingMaskIntoConstraints = false
         wv.setValue(false, forKey: "drawsBackground")   // 透明底：露出毛玻璃
         // 註销拖放目標註冊：渲染態拖入檔案仍由 NoteContentView 收納，頁面絕不導航
         wv.unregisterDraggedTypes()
         addSubview(wv)
+        NSLayoutConstraint.activate([
+            wv.topAnchor.constraint(equalTo: topAnchor),
+            wv.bottomAnchor.constraint(equalTo: bottomAnchor),
+            wv.leadingAnchor.constraint(equalTo: leadingAnchor),
+            wv.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
         webView = wv
 
         wv.loadHTMLString(Self.makeHTML(isDark: isDarkAppearance),
@@ -227,9 +235,48 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
                   th, td { border: 1px solid var(--qn-border); padding: 4px 9px; }
                   a { color: var(--qn-link); }
                   hr { border: none; border-top: 1px solid var(--qn-border); }
-                  /* 公式：長公式橫向捲動，窄面板不撐破 */
-                  .katex-display { margin: 0.9em 0; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+                  /* ── 公式排版與窄視窗編號防重疊（根治 .tag absolute right:0 擠壓） ── */
+                  .ltx-eq-wrap { display: block; width: 100%; }
+                  .katex-display {
+                    display: block;
+                    width: 100%;
+                    margin: 0.9em 0;
+                    padding: 2px 0 8px; /* 底部留白防橫向滾動條遮擋矩陣底括號 */
+                    overflow-x: auto;
+                    overflow-y: hidden;
+                  }
                   .katex { font-size: 1.06em; }
+                  /* .katex-html 至少 100% 寬；內容更長時由 max-content 撐開，
+                     絕對定位的 .tag 隨整段公式進入橫向捲動，不隨視口左移壓住公式。 */
+                  .katex-display > .katex {
+                    display: block;
+                    text-align: center;
+                    min-width: 100%;
+                    width: max-content;
+                    padding: 0 6px;
+                  }
+                  .katex-display > .katex > .katex-html {
+                    display: block;
+                    position: relative;
+                    min-width: 100%;
+                    width: max-content;
+                  }
+                  /* 含 \tag 編號的公式：右側預留 3.4em 安全區，左側對稱留白保持居中。 */
+                  .katex-display > .katex > .katex-html:has(> .tag) {
+                    padding-left: 3.4em;
+                    padding-right: 3.4em;
+                  }
+                  /* 窄面板優先給公式本體寬度，收緊左側留白。 */
+                  @media (max-width: 420px) {
+                    .katex-display > .katex > .katex-html:has(> .tag) {
+                      padding-left: 0.4em;
+                      padding-right: 3.4em;
+                    }
+                  }
+                  .katex-display > .katex > .katex-html > .tag {
+                    padding-right: 4px;
+                    white-space: nowrap;
+                  }
                   .math-fallback { font-family: "STIX Two Math", "Cambria Math", serif; }
                   .math-block-fallback { display: block; text-align: center; margin: 0.9em 0; overflow-x: auto; white-space: nowrap; }
                   /* 完整 LaTeX 文檔結構（與 PDF 匯出同一編譯器輸出，此處補齊毛玻璃主題） */
@@ -283,13 +330,9 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
                   html.sb-active::-webkit-scrollbar-thumb { background-color: rgba(0,0,0,0.28); }
                   html.sb-active body.dark::-webkit-scrollbar-thumb { background-color: rgba(255,255,255,0.28); }
                   html.sb-active.dark-scroll::-webkit-scrollbar-thumb { background-color: rgba(255,255,255,0.28); }
-                  /* 橫向滾動容器底部留白：滾動條不遮矩陣底括號 / 三線表底線 */
-                  .katex-display { padding-bottom: 8px; }
+                  /* 橫向滾動容器底部留白：滾動條不遮表格 / 程式碼 */
                   figure.ltx-table { padding-bottom: 8px; }
                   pre { padding-bottom: 8px; }
-                  /* 公式編號防重疊：內層左右留白 */
-                  .katex-display > .katex { padding: 0 6px; }
-                  .katex-display .katex-html { padding-right: 4px; }
                 </style>
                 </head>
                 <body class="__THEME__">
@@ -391,6 +434,14 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
                     html = '<div class="offline-badge">離線模式</div>' + html;
                   }
                   content.innerHTML = html;
+                  // 動態兜底：自訂 \tag{...} 可能遠寬於 3.4em，以實際像素撐開右側安全區。
+                  content.querySelectorAll(".katex-display > .katex > .katex-html > .tag").forEach(tagEl => {
+                    const htmlEl = tagEl.parentElement;
+                    const tagW = Math.ceil(tagEl.getBoundingClientRect().width);
+                    if (htmlEl && tagW > 40) {
+                      htmlEl.style.paddingRight = (tagW + 16) + "px";
+                    }
+                  });
                   requestAnimationFrame(() => bridge.postMessage({ status: "rendered" }));
                 }
 
