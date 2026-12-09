@@ -1,0 +1,74 @@
+# QuickNote 自動發版流水線
+# 推送 v* Tag（如 v1.2.0）→ 同步 Info.plist 版本 → swiftc 編譯（無 Xcode 工程，
+# 與本機建置方式一致）→ ditto 打包（zip 頂層直接是 .app）→ 建立 Release 附 zip
+#
+# 倉庫結構要求：Swift 原始碼與 Info.plist 放在倉庫根目錄或 QuickNote/ 目錄
+# （本流水線兩者自動探測）。
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write   # 建立 Release 與上傳附件所需
+
+jobs:
+  build-and-release:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Locate sources
+        id: src
+        run: |
+          if [ -f "main.swift" ]; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          elif [ -f "QuickNote/main.swift" ]; then
+            echo "dir=QuickNote" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::找不到 main.swift（倉庫根目錄或 QuickNote/）"
+            exit 1
+          fi
+
+      - name: Sync version from tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          DIR="${{ steps.src.outputs.dir }}"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "$DIR/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" "$DIR/Info.plist"
+          echo "Version synced to ${VERSION}"
+
+      - name: Build app bundle (arm64)
+        run: |
+          DIR="${{ steps.src.outputs.dir }}"
+          APP="QuickNote.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp "$DIR/Info.plist" "$APP/Contents/Info.plist"
+          # 圖示（倉庫若帶 .icns 則一併放入；無則略過，不阻斷發版）
+          if [ -f "$DIR/AppIcon.icns" ]; then
+            cp "$DIR/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+          fi
+          # 與本機一致的純 swiftc 建置；如需 Universal Binary，
+          # 可分別以 -target arm64-apple-macos13.0 / x86_64-apple-macos13.0
+          # 編出兩個薄二進位後 lipo -create 合併
+          xcrun swiftc -O \
+            -target arm64-apple-macos13.0 \
+            -framework AppKit -framework Carbon \
+            -framework QuickLookThumbnailing -framework Quartz -framework WebKit \
+            -o "$APP/Contents/MacOS/QuickNote" \
+            "$DIR"/*.swift
+          codesign --force --sign - "$APP"
+
+      - name: Package zip (top-level .app)
+        run: |
+          ditto -c -k --keepParent QuickNote.app "QuickNote-${{ github.ref_name }}.zip"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: QuickNote-${{ github.ref_name }}.zip
+          generate_release_notes: true
