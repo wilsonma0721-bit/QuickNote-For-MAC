@@ -61,27 +61,29 @@ final class FloatingPanel: NSPanel {
         if dispatchPanelAction(for: event, flags: flags) {
             return true
         }
-        // ⌘= 與 ⌘⇧=（美式鍵盤的 ⌘+）都可放大
-        if (flags == .command || flags == [.command, .shift]),
-           let chars0 = event.charactersIgnoringModifiers, chars0 == "=" || chars0 == "+" {
-            scalePanel(by: 1.15)
-            return true
-        }
-        if flags == .command, let chars = event.charactersIgnoringModifiers {
-            switch chars {
-            case "-", "_":
+        // ⌘= / ⌘- / ⌘0：硬體 keyCode 精準比對（含小鍵盤），
+        // 中英文輸入法下 charactersIgnoringModifiers 可能被組字干擾 → 一律不看字元
+        let key = Int(event.keyCode)
+        if flags == .command || flags == [.command, .shift] {
+            if key == kVK_ANSI_Equal || key == kVK_ANSI_KeypadPlus {
+                scalePanel(by: 1.15)
+                return true
+            }
+            if key == kVK_ANSI_Minus || key == kVK_ANSI_KeypadMinus {
                 scalePanel(by: 1 / 1.15)
                 return true
-            case "0":
+            }
+        }
+        if flags == .command {
+            if key == kVK_ANSI_0 || key == kVK_ANSI_Keypad0 {
                 resetPanelSize()
                 return true
-            case "v":
+            }
+            if let chars = event.charactersIgnoringModifiers, chars == "v" {
                 // 剪貼板是檔案/PDF/圖片 → 收進工作區；純文字 → 放行貼進編輯器
                 if FileShelfStore.shared.addFromPasteboard(ignoringText: false) {
                     return true
                 }
-            default:
-                break
             }
         }
         return super.performKeyEquivalent(with: event)

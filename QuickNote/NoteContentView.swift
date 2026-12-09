@@ -119,6 +119,9 @@ final class NoteContentView: NSView {
         let title = PassthroughLabel(labelWithString: "Quick Note")
         title.font = .systemFont(ofSize: 11, weight: .semibold)
         title.textColor = .secondaryLabelColor
+        // 窄視窗下標題（含 flashTitle 提示文案）截斷顯示，不撐寬視窗
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        title.lineBreakMode = .byTruncatingTail
         titleLabel = title
 
         alphaSlider = AlphaSlider()
@@ -171,10 +174,12 @@ final class NoteContentView: NSView {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             stack.heightAnchor.constraint(equalToConstant: 24),
-            // 滑桿約面板一半寬（360pt 面板 → 180pt），左側留白，右側 spacer 吸收剩餘
-            alphaSlider.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
+            // 滑桿約面板 40% 寬（360pt 面板 → 144pt），左側留白，右側 spacer 吸收剩餘。
+            // 比例約束優先級 400 < windowSizeStayPut(500)：Auto Layout 絕不反向拉扯視窗寬度；
+            // 最小寬 48pt 保證頂欄最小總寬 < FloatingPanel.minSize.width(280)，縮到最窄零衝突
+            alphaSlider.widthAnchor.constraint(greaterThanOrEqualToConstant: 48),
             alphaSlider.widthAnchor.constraint(lessThanOrEqualToConstant: 180),
-            alphaSlider.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.5, constant: 0).withPriority(.defaultHigh),
+            alphaSlider.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.4, constant: 0).withPriority(NSLayoutConstraint.Priority(400)),
         ])
     }
 
@@ -220,17 +225,13 @@ final class NoteContentView: NSView {
     // MARK: - LaTeX 渲染切換（顯示層切換，原始碼零改動）
 
     /// 懶建立預覽視圖：與 scrollView 完全重合的區域；
-    /// 建立時一次性插入正確層級（scrollView 之上、titleDragView 與 findBar 之下），
-    /// 此後切換不再重排兄弟視圖，避免約束抖動
+    /// 只把預覽插到 scrollView 之上即可——findBar 本就在最上層，
+    /// titleDragView 位於 y:0..40 不與編輯區重疊；不再重排既有兄弟視圖，避免破壞約束
     private func makeLatexPreview() -> LatexPreviewView {
         let v = LatexPreviewView(frame: .zero)
         v.translatesAutoresizingMaskIntoConstraints = false
         v.isHidden = true
         addSubview(v, positioned: .above, relativeTo: scrollView)
-        addSubview(titleDragView, positioned: .above, relativeTo: v)
-        if let bar = findBar {
-            addSubview(bar, positioned: .above, relativeTo: titleDragView)
-        }
         NSLayoutConstraint.activate([
             v.topAnchor.constraint(equalTo: topAnchor, constant: 40),
             v.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
@@ -343,6 +344,9 @@ final class NoteContentView: NSView {
         let savedHeight = UserDefaults.standard.object(forKey: Self.shelfHeightKey) as? Double ?? 120
         shelfHeightConstraint = shelfView.heightAnchor.constraint(
             equalToConstant: max(CGFloat(savedHeight), SplitDividerView.minShelfHeight))
+        // 450 < windowSizeStayPut(500)：拉高工作區後縮矮視窗，Auto Layout 讓步給
+        // 視窗尺寸而非反拉視窗；下方兩條 999 下限保住工作區/編輯區最低可用高度
+        shelfHeightConstraint.priority = NSLayoutConstraint.Priority(450)
 
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: topAnchor, constant: 40),
@@ -366,6 +370,9 @@ final class NoteContentView: NSView {
             shelfView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             shelfView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
             shelfHeightConstraint,
+            // 999 下限：極限縮矮時工作區/編輯區仍保住最低可用高度（讓步的是 450 的保存高度）
+            shelfView.heightAnchor.constraint(greaterThanOrEqualToConstant: SplitDividerView.minShelfHeight).withPriority(NSLayoutConstraint.Priority(999)),
+            scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 80).withPriority(NSLayoutConstraint.Priority(999)),
         ])
 
         divider.currentHeight = { [weak self] in
@@ -675,7 +682,12 @@ final class NoteContentView: NSView {
     // MARK: - 對外
 
     func focusEditor() {
-        window?.makeFirstResponder(textView)
+        // 渲染態下編輯器隱藏：焦點交預覽，防止面板重顯後按鍵盲打進看不見的源碼
+        if isLatexRendered {
+            latexPreviewView.focusPreview()
+        } else {
+            window?.makeFirstResponder(textView)
+        }
     }
 
     func flushSave() {

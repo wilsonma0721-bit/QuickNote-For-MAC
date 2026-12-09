@@ -119,7 +119,7 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
         statusLabel.font = .systemFont(ofSize: 11)
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byWordWrapping
-        statusLabel.maximumNumberOfLines = 2
+        statusLabel.maximumNumberOfLines = 3   // 5 組快捷鍵「回復預設」提示較長，3 行防截斷
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let resetButton = NSButton(title: "回復預設", target: self,

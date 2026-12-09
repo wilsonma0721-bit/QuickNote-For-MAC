@@ -138,6 +138,14 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
         }
         if let url = navigationAction.request.url,
            url.scheme == "http" || url.scheme == "https" {
+            // 頁內錨點（目錄 / 公式引用 / 腳注）：fragment 指向本頁（baseURL 同源或相對 #），
+            // 放行給 WebKit 原生平滑滾動，绝不弹外部瀏覽器
+            if navigationAction.navigationType == .linkActivated,
+               let frag = url.fragment, !frag.isEmpty,
+               url.host == nil || url.host == "cdn.jsdelivr.net" {
+                decisionHandler(.allow)
+                return
+            }
             NSWorkspace.shared.open(url)
         }
         decisionHandler(.cancel)
@@ -274,7 +282,6 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
                   /* 根滾動區域（html/body）的 sb-active 掛在 documentElement 上 */
                   html.sb-active::-webkit-scrollbar-thumb { background-color: rgba(0,0,0,0.28); }
                   html.sb-active body.dark::-webkit-scrollbar-thumb { background-color: rgba(255,255,255,0.28); }
-                  body.dark ::-webkit-scrollbar-thumb { background-color: transparent; }
                   html.sb-active.dark-scroll::-webkit-scrollbar-thumb { background-color: rgba(255,255,255,0.28); }
                   /* 橫向滾動容器底部留白：滾動條不遮矩陣底括號 / 三線表底線 */
                   .katex-display { padding-bottom: 8px; }
@@ -377,6 +384,8 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
 
                 window.__setTheme = function(dark) {
                   document.body.classList.toggle("dark", !!dark);
+                  // 根滾動區域掛在 documentElement：深淺色滾動條即時跟隨主題
+                  document.documentElement.classList.toggle("dark-scroll", !!dark);
                 };
                 window.__scrollFraction = function() {
                   const el = document.scrollingElement || document.documentElement;

@@ -299,6 +299,8 @@ final class AppUpdater: NSObject {
                 backupItemName: nil, options: [.usingNewMetadataOnly])
                 ?? Bundle.main.bundleURL
 
+            // 先退出 beginUpdate 的 runModal 阻塞循環，再關窗；否則模態循環永不返回
+            NSApp.abortModal()
             progressAlert?.window.orderOut(nil)
             cleanupDownload()
             try? FileManager.default.removeItem(at: work)
@@ -310,6 +312,8 @@ final class AppUpdater: NSObject {
             try relaunch.run()
             NSApp.terminate(nil)
         } catch {
+            // 失敗同樣先 abortModal 退出外層 runModal，否則失敗彈窗關閉後 App 永久卡死
+            NSApp.abortModal()
             progressAlert?.window.orderOut(nil)
             cleanupDownload()
             try? FileManager.default.removeItem(at: work)
@@ -356,6 +360,8 @@ extension AppUpdater: URLSessionDownloadDelegate {
                     didCompleteWithError error: Error?) {
         session.finishTasksAndInvalidate()
         if let error, (error as NSError).code != NSURLErrorCancelled {
+            // 先退出進度視窗的 runModal 阻塞循環，再關窗與提示
+            NSApp.abortModal()
             progressAlert?.window.orderOut(nil)
             cleanupDownload()
             showAlert(title: "下載更新失敗", message: error.localizedDescription,

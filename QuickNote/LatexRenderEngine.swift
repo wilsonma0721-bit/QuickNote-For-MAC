@@ -609,6 +609,11 @@ enum LatexRenderEngine {
                   const numbered = /\\begin\{algorithmic\}\[1\]/.test(inner);
                   let indent = 0, lineNo = 0;
                   const kw = t => `<strong>${t}</strong>`;
+                  // 行內 \Return → 加粗 return；行內 \Comment{...} → 右側淡色註釋（不洩漏源碼）
+                  const algInline = s => formatInline(s)
+                    .replace(/\\Return\b/g, "<strong>return</strong>")
+                    .replace(/\\Comment\{([^{}]*)\}/g,
+                      '<span style="float:right;color:var(--qn-faint,rgba(128,128,128,0.75));font-style:italic">▷ $1</span>');
                   const lines = algM[1].split("\n").map(l => l.trim()).filter(l => l);
                   const rows = [];
                   for (const line of lines) {
@@ -624,7 +629,7 @@ enum LatexRenderEngine {
                     } else if ((m = line.match(/^\\Ensure\s+(.*)$/))) {
                       html = `<div class="ltx-alg-line" style="${pad}">${kw("Ensure:")} ${formatInline(m[1])}</div>`;
                     } else if ((m = line.match(/^\\State\s+(.*)$/))) {
-                      html = `<div class="ltx-alg-line" style="${pad}">${numCell}${formatInline(m[1])}</div>`;
+                      html = `<div class="ltx-alg-line" style="${pad}">${numCell}${algInline(m[1])}</div>`;
                     } else if ((m = line.match(/^\\For\{([\s\S]*)\}$/))) {
                       html = `<div class="ltx-alg-line" style="${pad}">${numCell}${kw("for")} ${formatInline(m[1])} ${kw("do")}</div>`; indent++;
                     } else if (/^\\EndFor\b/.test(line)) {
@@ -668,12 +673,18 @@ enum LatexRenderEngine {
                 const aligns = [...specAndBody[1].replace(/[^lcr]/g, "")].map(c =>
                   c === "c" ? "center" : c === "r" ? "right" : "left"
                 );
-                // 分行：吸收 \\[4pt] 等可選行距參數
-                const rawRows = specAndBody[2]
+                // 分行前先歸位：緊跟 \\ 的行首 \midrule/\hline/\cmidrule/\cline 語義上
+                // 畫在「上一行」底部 → 先移到該行行尾，杜絕 split 邊界把線畫到下一行
+                const normalizedBody = specAndBody[2]
                   .replace(/\\toprule|\\bottomrule/g, "")
+                  .replace(/(\\\\(?:\s*\[[^\]]*\])?)((?:\s*\\(?:midrule|hline|cmidrule(?:\([^)]*\))?\{\d+-\d+\}|cline\{\d+-\d+\}))+)(\s*)(\\\\)?/g,
+                    (_, sep, rules, _sp, nextSep) => " " + rules.trim() + " " + sep + (nextSep ? nextSep + " " : ""));
+                // 分行：吸收 \\[4pt] 等可選行距參數
+                const rawRows = normalizedBody
                   .trim()
                   .split(/\\\\(?:\s*\[[^\]]*\])?/);
                 const parsedRows = [];
+                let pendingTopRule = false; // 首行前的 \hline/\midrule → 表格頂線
                 const colSpans = []; // 每列剩餘 rowspan 計數（multirow 跨行佔位跳過）
                 for (let r of rawRows) {
                   r = r.trim();
@@ -685,10 +696,22 @@ enum LatexRenderEngine {
                       cmRanges.push([parseInt(a1 || a2), parseInt(b1 || b2)]);
                       return "";
                     });
+                  // 標準表格 \hline：等價行底橫線，剝離源碼防裸露
+                  const startsWithHline = /^\\hline\b/.test(r);
+                  const endsWithHline = /\\hline\s*$/.test(r);
+                  r = r.replace(/\\hline\b/g, "").trim();
                   const startsWithMid = /^\\midrule\b/.test(r);
                   const endsWithMid = /\\midrule\s*$/.test(r);
-                  if (startsWithMid && parsedRows.length > 0) {
+                  if ((startsWithMid || startsWithHline) && parsedRows.length > 0) {
                     parsedRows[parsedRows.length - 1].hasMid = true;
+                  } else if (startsWithMid || startsWithHline) {
+                    pendingTopRule = true;
+                  }
+                  // 行首 cmidrule / cline 語義同 midrule：畫在「上一行」底部，不綁當前行
+                  if (/^\\(cmidrule|cline)\b/.test(r) && parsedRows.length > 0 && cmRanges.length) {
+                    const prev = parsedRows[parsedRows.length - 1];
+                    prev.cmid = (prev.cmid || []).concat(cmRanges);
+                    cmRanges.length = 0;
                   }
                   r = r.replace(/\\midrule/g, "").trim();
                   if (!r) {
@@ -734,7 +757,13 @@ enum LatexRenderEngine {
                     colIdx += colspan;
                   }
                   const cmid = cmRanges.length ? cmRanges : null;
-                  parsedRows.push({ tds, hasMid: endsWithMid && !startsWithMid, cmid, colCount: colIdx });
+                  // 行尾線標記屬本行；行首線已在上方歸給上一行，兩者互不吞併
+                  parsedRows.push({ tds, hasMid: endsWithMid || endsWithHline, cmid, colCount: colIdx });
+                }
+                // 最後一個 \\ 之後的 \hline/\midrule 是表格底線：booktabs 已有 2px 底邊框，
+                // 不再疊 1px 行底線（防雙線）
+                if (/\\\\(?:\s*\[[^\]]*\])?\s*$/.test(normalizedBody.trim()) && parsedRows.length > 0) {
+                  parsedRows[parsedRows.length - 1].hasMid = false;
                 }
                 const trHTML = parsedRows.map(row => {
                   let tr = row.tds.join("");
@@ -751,7 +780,8 @@ enum LatexRenderEngine {
                   }
                   return `<tr${row.hasMid ? ' class="midrule"' : ""}>${tr}</tr>`;
                 }).join("");
-                return `<table class="booktabs">${trHTML}</table>`;
+                const topStyle = pendingTopRule ? ' style="border-top:1px solid currentColor"' : "";
+                return `<table class="booktabs"${topStyle}>${trHTML}</table>`;
               }
 
               // 表格環境 table + tabular
@@ -924,6 +954,8 @@ enum LatexRenderEngine {
               if (/\\documentclass\b|\\begin\{document\}/.test(raw)) {
                 return compileFullLatexDocument(raw, hasKatex, mathFallback);
               }
+              // 離線（KaTeX 缺席）但有 Unicode 降級回呼時，五處數學掃描入口照常啟用
+              const canMath = hasKatex || !!mathFallback;
 
               // 2. 日常 Markdown + LaTeX 混合模式：先保護 verbatim，再提取 \newcommand 宏並在 pushMath 中傳入 macros
               const codeStore = [];
@@ -947,7 +979,13 @@ enum LatexRenderEngine {
               let i = 0;
 
               function pushMath(tex, displayMode, stripQuote) {
-                if (!hasKatex) return mathFallback ? mathFallback(tex, displayMode) : tex;
+                if (!hasKatex) {
+                  if (!mathFallback) return tex;
+                  // 降級 HTML 同樣存入 mathStore 走佔位符還原，防 marked / escapeHTML 轉義破壞
+                  const fid = "ZXQMATH" + mathStore.length + "ZXQ";
+                  mathStore.push(mathFallback(tex, displayMode));
+                  return fid;
+                }
                 let clean = tex;
                 if (stripQuote) {
                   clean = clean.split("\n").map((ln, idx) => {
@@ -1034,7 +1072,7 @@ enum LatexRenderEngine {
                   }
 
                   // \[ ... \] 區塊公式
-                  if (hasKatex && nextChar === "[") {
+                  if (canMath && nextChar === "[") {
                     const closeIdx = raw.indexOf("\\]", i + 2);
                     if (closeIdx !== -1) {
                       out += pushMath(raw.slice(i + 2, closeIdx), true, hasQuotePrefix(raw, i));
@@ -1044,7 +1082,7 @@ enum LatexRenderEngine {
                   }
 
                   // \( ... \) 行內公式
-                  if (hasKatex && nextChar === "(") {
+                  if (canMath && nextChar === "(") {
                     const closeIdx = raw.indexOf("\\)", i + 2);
                     if (closeIdx !== -1) {
                       out += pushMath(raw.slice(i + 2, closeIdx), false, hasQuotePrefix(raw, i));
@@ -1054,7 +1092,7 @@ enum LatexRenderEngine {
                   }
 
                   // \begin{env} ... \end{env} 獨立數學環境
-                  if (hasKatex && raw.startsWith("\\begin{", i)) {
+                  if (canMath && raw.startsWith("\\begin{", i)) {
                     const braceEnd = raw.indexOf("}", i + 7);
                     if (braceEnd !== -1 && braceEnd - (i + 7) <= 24) {
                       const envName = raw.slice(i + 7, braceEnd);
@@ -1091,7 +1129,7 @@ enum LatexRenderEngine {
                 }
 
                 // 4. $$ ... $$ 區塊公式（支援單行與跨行）
-                if (hasKatex && raw[i] === "$" && raw[i + 1] === "$") {
+                if (canMath && raw[i] === "$" && raw[i + 1] === "$") {
                   let j = i + 2;
                   let closeIdx = -1;
                   while (j < n - 1) {
@@ -1107,7 +1145,7 @@ enum LatexRenderEngine {
                 }
 
                 // 5. $ ... $ 行內公式（同段單行、支援內部空白與花括號、排除貨幣誤判）
-                if (hasKatex && raw[i] === "$" && raw[i + 1] !== "$") {
+                if (canMath && raw[i] === "$" && raw[i + 1] !== "$") {
                   let j = i + 1;
                   let braceDepth = 0;
                   let closeIdx = -1;
