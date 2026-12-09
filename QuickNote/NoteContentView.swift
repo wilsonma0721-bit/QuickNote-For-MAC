@@ -32,10 +32,8 @@ final class NoteContentView: NSView {
     private var shelfHeightConstraint: NSLayoutConstraint!
     private var divider: SplitDividerView?
     private var alphaSlider: AlphaSlider!
-    private var exportButton: NSButton!
-    private var exportIconResetWork: DispatchWorkItem?
-    private var exportPDFButton: NSButton!
-    private var exportPDFIconResetWork: DispatchWorkItem?
+    private var titleLabel: PassthroughLabel!
+    private var titleResetWork: DispatchWorkItem?
     private var isExportingPDF = false
 
     // 查找（Chrome 式筆記高亮 + Finder 式工作區過濾）
@@ -46,7 +44,6 @@ final class NoteContentView: NSView {
     // LaTeX 渲染（單一數據源：textView.string 永遠是原始碼，渲染只改顯示層）
     private var isLatexRendered = false
     private lazy var latexPreviewView: LatexPreviewView = makeLatexPreview()
-    private var latexButton: NSButton!
 
     private static let alphaKey = "QuickNote.glassAlpha"
     private static let shelfHeightKey = "QuickNote.shelfHeight"
@@ -122,6 +119,7 @@ final class NoteContentView: NSView {
         let title = PassthroughLabel(labelWithString: "筆記")
         title.font = .systemFont(ofSize: 11, weight: .semibold)
         title.textColor = .secondaryLabelColor
+        titleLabel = title
 
         alphaSlider = AlphaSlider()
         alphaSlider.minValue = 0.2
@@ -148,27 +146,16 @@ final class NoteContentView: NSView {
             symbol: "trash",
             tip: "清空（可 Cmd+Z 復原）",
             action: #selector(clearText))
-        exportButton = makeIconButton(
-            symbol: "paperplane",
-            tip: "匯出 Markdown 到下載資料夾（⌘Return）",
-            action: #selector(exportMarkdown))
-        exportPDFButton = makeIconButton(
-            symbol: "doc.richtext",
-            tip: "匯出 PDF（含 Markdown 與 LaTeX）到下載資料夾（\(HotKeyCombo.loadExportPDF().displayString)）",
-            action: #selector(exportPDF))
-        latexButton = makeIconButton(
-            symbol: "function",
-            tip: latexTooltip(),
-            action: #selector(toggleLatexRender))
+        // 匯出 MD / 匯出 PDF / LaTeX 預覽：頂欄圖示已移除（界面精簡），
+        // 功能全數保留，快捷鍵可在「快捷鍵設定」自訂
 
         let spacer = PassthroughView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         spacer.translatesAutoresizingMaskIntoConstraints = false
         spacer.widthAnchor.constraint(greaterThanOrEqualToConstant: 8).isActive = true
 
-        let stack = PassthroughStackView(views: [title, spacer, alphaSlider,
-                                        settingsButton, copyButton, clearButton,
-                                        exportButton, exportPDFButton, latexButton])
+        let stack = PassthroughStackView(views: [title, alphaSlider, spacer,
+                                        settingsButton, copyButton, clearButton])
         stack.orientation = .horizontal
         stack.spacing = 8
         stack.alignment = .centerY
@@ -180,8 +167,8 @@ final class NoteContentView: NSView {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             stack.heightAnchor.constraint(equalToConstant: 24),
-            alphaSlider.widthAnchor.constraint(greaterThanOrEqualToConstant: 48),
-            alphaSlider.widthAnchor.constraint(lessThanOrEqualToConstant: 160),
+            // 移除三個功能圖示後：滑桿吃滿剩餘寬度，更長更精準
+            alphaSlider.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
         ])
     }
 
@@ -247,18 +234,20 @@ final class NoteContentView: NSView {
         return v
     }
 
-    private func latexTooltip() -> String {
-        let key = HotKeyCombo.loadToggleLatex().displayString
-        return isLatexRendered
-            ? "切回原始碼（\(key)）— 筆記內容不變"
-            : "LaTeX 公式渲染預覽（\(key)）— 只改顯示，原始碼不變"
-    }
+    /// 快捷鍵設定變更後的提示刷新入口（頂欄已無功能圖示，保留掛點以備擴充）
+    func refreshHotKeyTooltips() {}
 
-    /// 快捷鍵設定變更後刷新含快捷鍵的按鈕提示
-    func refreshHotKeyTooltips() {
-        latexButton?.toolTip = latexTooltip()
-        exportPDFButton?.toolTip =
-            "匯出 PDF（含 Markdown 與 LaTeX）到下載資料夾（\(HotKeyCombo.loadExportPDF().displayString)）"
+    /// 無按鈕時代的輕量反饋：標題短暫變提示字，1.2s 自動還原
+    private func flashTitle(_ text: String, color: NSColor = .secondaryLabelColor) {
+        titleResetWork?.cancel()
+        titleLabel.stringValue = text
+        titleLabel.textColor = color
+        let work = DispatchWorkItem { [weak self] in
+            self?.titleLabel.stringValue = "筆記"
+            self?.titleLabel.textColor = .secondaryLabelColor
+        }
+        titleResetWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
     }
 
     private func editorScrollFraction() -> CGFloat {
@@ -310,8 +299,6 @@ final class NoteContentView: NSView {
             isLatexRendered = false
             focusEditor()   // 游標立即可繼續編輯原 LaTeX
         }
-        latexButton.contentTintColor = isLatexRendered ? .controlAccentColor : .secondaryLabelColor
-        latexButton.toolTip = latexTooltip()
     }
 
     /// 查找/清空等需要編輯器的操作前：安全退出渲染態
@@ -320,8 +307,6 @@ final class NoteContentView: NSView {
         latexPreviewView.isHidden = true
         scrollView.isHidden = false
         isLatexRendered = false
-        latexButton.contentTintColor = .secondaryLabelColor
-        latexButton.toolTip = latexTooltip()
     }
 
     private func setupShelf() {
@@ -487,16 +472,7 @@ final class NoteContentView: NSView {
         guard let url = makeExportURL(forText: text, fileExtension: "md") else { return }
         do {
             try text.write(to: url, atomically: true, encoding: .utf8)
-            exportButton.image = NSImage(systemSymbolName: "checkmark",
-                                         accessibilityDescription: "已匯出")
-            // 可取消：連續匯出時重設計時，圖示不會被上一輪提前跳回
-            exportIconResetWork?.cancel()
-            let work = DispatchWorkItem { [weak self] in
-                self?.exportButton.image = NSImage(systemSymbolName: "paperplane",
-                                                   accessibilityDescription: "匯出 Markdown")
-            }
-            exportIconResetWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+            flashTitle("已匯出 MD ✓", color: .systemGreen)
         } catch {
             NSSound.beep()   // 寫入失敗只出提示音，不彈視窗
         }
@@ -509,27 +485,17 @@ final class NoteContentView: NSView {
         guard let initialURL = makeExportURL(forText: text, fileExtension: "pdf") else { return }
 
         isExportingPDF = true
-        exportPDFIconResetWork?.cancel()
-        exportPDFButton.image = NSImage(systemSymbolName: "ellipsis.circle",
-                                        accessibilityDescription: "正在匯出 PDF")
+        flashTitle("匯出 PDF…")
 
         PDFExporter.export(markdown: text, to: initialURL) { [weak self] result in
             guard let self else { return }
             self.isExportingPDF = false
             switch result {
             case .success:
-                self.exportPDFButton.image = NSImage(systemSymbolName: "checkmark",
-                                                     accessibilityDescription: "已匯出 PDF")
-                let work = DispatchWorkItem { [weak self] in
-                    self?.exportPDFButton.image = NSImage(systemSymbolName: "doc.richtext",
-                                                          accessibilityDescription: "匯出 PDF")
-                }
-                self.exportPDFIconResetWork = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+                self.flashTitle("已匯出 PDF ✓", color: .systemGreen)
             case .failure(let error):
                 NSLog("QuickNote: PDF 匯出失敗：\(error.localizedDescription)")
-                self.exportPDFButton.image = NSImage(systemSymbolName: "doc.richtext",
-                                                     accessibilityDescription: "匯出 PDF")
+                self.flashTitle("PDF 匯出失敗", color: .systemRed)
                 NSSound.beep()
             }
         }

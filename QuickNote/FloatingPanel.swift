@@ -113,7 +113,7 @@ final class FloatingPanel: NSPanel {
             content.toggleLatexRender()
             return true
         }
-        if code == UInt32(kVK_Return), carbon == UInt32(cmdKey) {
+        if matches(HotKeyCombo.loadExportMD()) {
             content.exportMarkdown()
             return true
         }

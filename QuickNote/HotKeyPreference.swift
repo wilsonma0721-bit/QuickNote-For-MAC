@@ -29,6 +29,11 @@ struct HotKeyCombo: Equatable {
     static let defaultExportPDFCombo = HotKeyCombo(keyCode: UInt32(kVK_ANSI_E),
                                                    carbonModifiers: UInt32(cmdKey | shiftKey))
 
+    /// 匯出 Markdown（面板內快捷鍵，非全局註冊）：預設 ⌘↩
+    static let exportMDPrefix = "QuickNote.hotKeyExportMD"
+    static let defaultExportMDCombo = HotKeyCombo(keyCode: UInt32(kVK_Return),
+                                                  carbonModifiers: UInt32(cmdKey))
+
     /// LaTeX 公式切換（面板內快捷鍵，非全局註冊）：預設 ⌘⇧L
     static let toggleLatexPrefix = "QuickNote.hotKeyToggleLatex"
     static let defaultToggleLatexCombo = HotKeyCombo(keyCode: UInt32(kVK_ANSI_L),
@@ -44,6 +49,10 @@ struct HotKeyCombo: Equatable {
 
     static func loadToggleLatex() -> HotKeyCombo {
         load(prefix: toggleLatexPrefix, default: .defaultToggleLatexCombo)
+    }
+
+    static func loadExportMD() -> HotKeyCombo {
+        load(prefix: exportMDPrefix, default: .defaultExportMDCombo)
     }
 
     /// Carbon 修飾鍵 → AppKit NSMenuItem 修飾遮罩（多組選單項共用換算來源）

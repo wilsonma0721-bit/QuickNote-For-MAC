@@ -26,6 +26,7 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
         case toggle
         case find
         case exportPDF
+        case exportMD
         case toggleLatex
 
         var displayName: String {
@@ -33,6 +34,7 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
             case .toggle: return "顯示/隱藏"
             case .find: return "查找"
             case .exportPDF: return "匯出 PDF"
+            case .exportMD: return "匯出 Markdown"
             case .toggleLatex: return "LaTeX 公式切換"
             }
         }
@@ -45,6 +47,8 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
     private var findChangeButton: NSButton!
     private var exportPDFValueLabel: NSTextField!
     private var exportPDFChangeButton: NSButton!
+    private var exportMDValueLabel: NSTextField!
+    private var exportMDChangeButton: NSButton!
     private var toggleLatexValueLabel: NSTextField!
     private var toggleLatexChangeButton: NSButton!
     private var statusLabel: NSTextField!
@@ -71,7 +75,7 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
     // MARK: - 建構 UI
 
     private func buildWindow() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 360),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 400),
                          styleMask: [.titled, .closable],
                          backing: .buffered, defer: false)
         w.title = "快捷鍵設定"
@@ -96,12 +100,17 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
         let exportPDFRow = makeRow(title: "匯出 PDF",
                                    value: exportPDFValueLabel, button: exportPDFChangeButton)
 
+        exportMDValueLabel = makeValueLabel()
+        exportMDChangeButton = makeChangeButton(action: #selector(startExportMDRecording))
+        let exportMDRow = makeRow(title: "匯出 Markdown",
+                                  value: exportMDValueLabel, button: exportMDChangeButton)
+
         toggleLatexValueLabel = makeValueLabel()
         toggleLatexChangeButton = makeChangeButton(action: #selector(startToggleLatexRecording))
         let toggleLatexRow = makeRow(title: "LaTeX 公式切換",
                                      value: toggleLatexValueLabel, button: toggleLatexChangeButton)
 
-        let hint = NSTextField(wrappingLabelWithString: "按快捷鍵顯示懸浮面板並聚焦輸入框，再按一次隱藏。查找、匯出 PDF 與 LaTeX 公式切換快捷鍵於面板內生效。注意：全局鍵若用單 ⌘+字母（如 ⌘N）會覆蓋其他 App 的同名快捷鍵，建議搭配 ⌥ 或 ⌃。")
+        let hint = NSTextField(wrappingLabelWithString: "按快捷鍵顯示懸浮面板並聚焦輸入框，再按一次隱藏。查找、匯出 Markdown / PDF 與 LaTeX 公式切換快捷鍵於面板內生效。注意：全局鍵若用單 ⌘+字母（如 ⌘N）會覆蓋其他 App 的同名快捷鍵，建議搭配 ⌥ 或 ⌃。")
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = .tertiaryLabelColor
         hint.translatesAutoresizingMaskIntoConstraints = false
@@ -118,7 +127,7 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
         resetButton.bezelStyle = .rounded
         resetButton.translatesAutoresizingMaskIntoConstraints = false
 
-        let stack = NSStackView(views: [toggleRow, findRow, exportPDFRow, toggleLatexRow,
+        let stack = NSStackView(views: [toggleRow, findRow, exportMDRow, exportPDFRow, toggleLatexRow,
                                         hint, statusLabel, resetButton])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -168,6 +177,7 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
         toggleValueLabel.stringValue = HotKeyCombo.load().displayString
         findValueLabel.stringValue = HotKeyCombo.loadFind().displayString
         exportPDFValueLabel.stringValue = HotKeyCombo.loadExportPDF().displayString
+        exportMDValueLabel.stringValue = HotKeyCombo.loadExportMD().displayString
         toggleLatexValueLabel.stringValue = HotKeyCombo.loadToggleLatex().displayString
     }
 
@@ -176,6 +186,7 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
     @objc private func startToggleRecording() { startRecording(target: .toggle) }
     @objc private func startFindRecording() { startRecording(target: .find) }
     @objc private func startExportPDFRecording() { startRecording(target: .exportPDF) }
+    @objc private func startExportMDRecording() { startRecording(target: .exportMD) }
     @objc private func startToggleLatexRecording() { startRecording(target: .toggleLatex) }
 
     private func startRecording(target: RecordingTarget) {
@@ -188,6 +199,7 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
             case .toggle:      return (toggleChangeButton, toggleValueLabel)
             case .find:        return (findChangeButton, findValueLabel)
             case .exportPDF:   return (exportPDFChangeButton, exportPDFValueLabel)
+            case .exportMD:    return (exportMDChangeButton, exportMDValueLabel)
             case .toggleLatex: return (toggleLatexChangeButton, toggleLatexValueLabel)
             }
         }()
@@ -225,11 +237,12 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
                 return nil
             }
 
-            // 四組快捷鍵彼此不可重複
+            // 五組快捷鍵彼此不可重複
             let existing: [(RecordingTarget, HotKeyCombo)] = [
                 (.toggle, HotKeyCombo.load()),
                 (.find, HotKeyCombo.loadFind()),
                 (.exportPDF, HotKeyCombo.loadExportPDF()),
+                (.exportMD, HotKeyCombo.loadExportMD()),
                 (.toggleLatex, HotKeyCombo.loadToggleLatex()),
             ]
             if let conflict = existing.first(where: { $0.0 != activeTarget && $0.1 == combo }) {
@@ -241,12 +254,14 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
             // 系統編輯鍵 / 面板縮放 / 匯出 Markdown (⌘↩) / 結束 (⌘Q) 防衝突
             if mods == UInt32(cmdKey) || mods == UInt32(cmdKey | shiftKey) {
                 let alwaysReserved: Set<UInt32> = [UInt32(kVK_ANSI_Q), UInt32(kVK_Return)]
-                let panelReserved: Set<UInt32> = [
+                var panelReserved: Set<UInt32> = [
                     UInt32(kVK_ANSI_C), UInt32(kVK_ANSI_V), UInt32(kVK_ANSI_X),
                     UInt32(kVK_ANSI_A), UInt32(kVK_ANSI_Z), UInt32(kVK_Return),
                     UInt32(kVK_ANSI_Equal), UInt32(kVK_ANSI_Minus), UInt32(kVK_ANSI_0),
                     UInt32(kVK_ANSI_Q),
                 ]
+                // 匯出 Markdown 的預設就是 ⌘↩：對該目標放行 Return
+                if activeTarget == .exportMD { panelReserved.remove(UInt32(kVK_Return)) }
                 let checkSet = (activeTarget == .toggle) ? alwaysReserved : panelReserved
                 if checkSet.contains(combo.keyCode) {
                     self.statusLabel.stringValue = "\(combo.displayString) 已被系統編輯/面板內建功能佔用，請換一組"
@@ -270,6 +285,7 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
         toggleChangeButton?.title = "變更…"
         findChangeButton?.title = "變更…"
         exportPDFChangeButton?.title = "變更…"
+        exportMDChangeButton?.title = "變更…"
         toggleLatexChangeButton?.title = "變更…"
         if wasRecording { onResumeGlobalHotKey?() }
     }
@@ -288,6 +304,13 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
             onHotKeysChanged?()
             stopRecording(); refreshLabels()
             statusLabel.stringValue = "已生效：\(combo.displayString)（匯出 PDF）"
+            statusLabel.textColor = .systemGreen
+
+        case .exportMD:
+            combo.save(prefix: HotKeyCombo.exportMDPrefix)
+            onHotKeysChanged?()
+            stopRecording(); refreshLabels()
+            statusLabel.stringValue = "已生效：\(combo.displayString)（匯出 Markdown）"
             statusLabel.textColor = .systemGreen
 
         case .toggleLatex:
@@ -316,12 +339,13 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
         stopRecording()
         HotKeyCombo.defaultFindCombo.save(prefix: HotKeyCombo.findPrefix)
         HotKeyCombo.defaultExportPDFCombo.save(prefix: HotKeyCombo.exportPDFPrefix)
+        HotKeyCombo.defaultExportMDCombo.save(prefix: HotKeyCombo.exportMDPrefix)
         HotKeyCombo.defaultToggleLatexCombo.save(prefix: HotKeyCombo.toggleLatexPrefix)
         let ok = onTryUpdateToggleHotKey?(HotKeyCombo.defaultCombo) ?? false
         onHotKeysChanged?()
         refreshLabels()
         statusLabel.stringValue = ok
-            ? "已回復預設：\(HotKeyCombo.defaultCombo.displayString)（顯示/隱藏）、\(HotKeyCombo.defaultFindCombo.displayString)（查找）、\(HotKeyCombo.defaultExportPDFCombo.displayString)（匯出 PDF）、\(HotKeyCombo.defaultToggleLatexCombo.displayString)（LaTeX）"
+            ? "已回復預設：\(HotKeyCombo.defaultCombo.displayString)（顯示/隱藏）、\(HotKeyCombo.defaultFindCombo.displayString)（查找）、\(HotKeyCombo.defaultExportMDCombo.displayString)（匯出 MD）、\(HotKeyCombo.defaultExportPDFCombo.displayString)（匯出 PDF）、\(HotKeyCombo.defaultToggleLatexCombo.displayString)（LaTeX）"
             : "面板快捷鍵已回復預設；顯示/隱藏預設鍵被佔用，保留原鍵"
         statusLabel.textColor = ok ? .secondaryLabelColor : .systemOrange
     }

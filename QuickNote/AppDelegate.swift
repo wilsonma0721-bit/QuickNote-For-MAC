@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private weak var exportPDFMenuItem: NSMenuItem?
     /// 主選單「切換 LaTeX 公式顯示」項目（key equivalent 隨使用者設定更新）
     private weak var toggleLatexMenuItem: NSMenuItem?
+    /// 主選單「匯出 Markdown 到下載資料夾」項目（key equivalent 隨使用者設定更新）
+    private weak var exportMDMenuItem: NSMenuItem?
 
     // MARK: - 生命週期
 
@@ -53,6 +55,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             if let item = self.toggleLatexMenuItem {
                 self.applyKeyEquivalent(HotKeyCombo.loadToggleLatex(), to: item)
+            }
+            if let item = self.exportMDMenuItem {
+                self.applyKeyEquivalent(HotKeyCombo.loadExportMD(), to: item)
             }
             // 工具列按鈕 tooltip 含目前快捷鍵 → 一併刷新
             self.panelController.refreshPanelTooltips()
@@ -278,11 +283,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         editMenu.addItem(withTitle: "Select All",
                          action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenu.addItem(.separator())
-        // ⌘Return = 匯出 Markdown 到下載資料夾（經 responder chain 找到面板內容視圖）
+        // 匯出 Markdown（預設 ⌘↩，可在快捷鍵設定自訂）；經 responder chain 派發
         let exportItem = editMenu.addItem(withTitle: "匯出 Markdown 到下載資料夾",
                                           action: #selector(NoteContentView.exportMarkdown),
-                                          keyEquivalent: "\r")
-        exportItem.keyEquivalentModifierMask = [.command]
+                                          keyEquivalent: "")
+        applyKeyEquivalent(HotKeyCombo.loadExportMD(), to: exportItem)
+        exportMDMenuItem = exportItem
         // 匯出 PDF（預設 ⌘⇧E，可在快捷鍵設定自訂）；經 responder chain 派發
         let exportPDFItem = editMenu.addItem(withTitle: "匯出 PDF 到下載資料夾",
                                              action: #selector(NoteContentView.exportPDF),
