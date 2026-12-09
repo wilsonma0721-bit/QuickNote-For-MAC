@@ -1,83 +1,114 @@
-# QuickNote
-中文🇨🇳Version
+# QuickNote for Mac
 
-轻量级 macOS 原生悬浮便签与临时文件暂存工具。
+轻量级 macOS 原生悬浮便签与临时文件暂存工具 · A lightweight native macOS floating scratchpad & file shelf.
 
-常驻屏幕顶层的半透明毛玻璃面板，上半部分为纯文本实时笔记编辑器，下半部分为临时文件暂存区（Shelf），支持全域快捷键秒开秒关。
+[**⬇️ 下载最新版 / Download Latest**](https://github.com/wilsonma0721-bit/QuickNote-For-MAC/releases/latest)（解压后拖入「应用程序 / Applications」文件夹）
 
-## 核心特性
+---
 
-* **轻量原生**：纯 AppKit 构建，无第三方依赖；常驻菜单栏（Menu Bar），不占 Dock 空间。
-* **即时纯文本笔记**：打开即聚焦输入框，输入自动原子落盘（`~/Library/Application Support/QuickNote/note.md`），支持完整的撤销/重做与一键复制。
-* **临时文件暂存区（Shelf）**：
-  * 支持将文件、图片、PDF 拖入面板或直接 `Cmd + V` 粘贴收纳。
-  * 收纳采用复制机制，原文件不受影响；拖出到其他应用同样为复制。
-  * 支持空格键 Quick Look 快速预览、右键在 Finder 中显示，删除统一移入废纸篓可随时救回。
-* **自由窗口交互**：
-  * 顶部标题栏自由拖拽（支持跨多显示器），八方向边缘与角落自由缩放。
-  * 可拖动分隔线自由调整笔记区与暂存区的上下比例。
-  * 独立调节毛玻璃背景透明度（20%–100%，双击恢复默认），文字与内容始终清晰。
-* **全域快捷键**：默认 `⌘N` 唤醒/隐藏面板，支持自定义组合键与冲突自动回退提示。
+## 中文 🇨🇳
 
-## 常用快捷键
+常驻屏幕顶层的半透明毛玻璃面板：上半部分是实时纯文本笔记编辑器，下半部分是临时文件暂存区（Shelf），全局快捷键秒开秒关。**纯 AppKit 构建，零第三方依赖**，常驻菜单栏、不占 Dock。
+
+### 核心特性
+
+- **即时纯文本笔记**：打开即聚焦，输入自动原子落盘（`~/Library/Application Support/QuickNote/note.md`），完整撤销/重做。
+- **查找**（`⌘F`）：笔记区 Chrome 式高亮跳转 + 暂存区 Finder 式实时过滤。
+- **一键导出**：`⌘↩` 导出 Markdown、`⌘⇧E` 导出排版级 PDF（支持完整 LaTeX 文档：章节/定理/三线表/公式编号/交叉引用）到「下载」文件夹，不弹窗。
+- **LaTeX 公式预览**（`⌘⇧L`）：面板内一键把 `$...$`、`$$...$$`、`\[...\]`、align/矩阵等渲染为数学排版，再按一次切回源码；源码与存档零改动；离线自动降级 Unicode 符号。
+- **临时文件暂存区**：拖入 / `⌘V` 粘贴收纳文件、图片、PDF；复制机制原文件不动；拖出同为复制；`Space` Quick Look 预览、`Delete` 移入废纸篓可救回；`⌘C`/`⌘V` 文件级复制粘贴。
+- **自由窗口**：标题栏跨多显示器拖拽、八方向边角缩放、可拖动分隔线调上下比例、毛玻璃透明度 20%–100% 独立调节（文字始终清晰）。
+- **自动更新**：菜单栏「检查更新…」直连 GitHub Releases；每日静默检查、可跳过版本；下载校验后原子替换自动重启。
+
+### 常用快捷键
 
 | 快捷键 | 作用域 | 功能 |
-| :--- | :--- | :--- |
-| `⌘ + N` | 全局 | 显示 / 隐藏悬浮面板（可在设置中修改） |
-| `⌘ + +` / `⌘ + -` | 面板内 | 等比例放大 / 缩小窗口 |
-| `⌘ + 0` | 面板内 | 重置窗口至默认尺寸（360×480） |
-| `⌘ + V` | 面板内 | 剪贴板为文件/图片时自动收入暂存区，纯文本则正常粘贴 |
-| `Space` | 暂存区 | 打开 / 关闭 Quick Look 预览 |
-| `Delete` | 暂存区 | 将选中暂存文件移入废纸篓 |
-| `Return` | 暂存区 | 使用系统默认应用打开选中文件 |
+|---|---|---|
+| `⌘N` | 全局 | 显示 / 隐藏面板（可自定义） |
+| `⌘F` | 面板内 | 查找笔记与暂存文件（可自定义） |
+| `⌘↩` | 面板内 | 导出 Markdown 到下载文件夹 |
+| `⌘⇧E` | 面板内 | 导出 PDF 到下载文件夹（可自定义） |
+| `⌘⇧L` | 面板内 | LaTeX 公式渲染 ⇄ 源码切换（可自定义） |
+| `⌘+` / `⌘-` / `⌘0` | 面板内 | 放大 / 缩小 / 重置窗口 |
+| `⌘V` | 面板内 | 剪贴板文件/图片收入暂存区，纯文本正常粘贴 |
+| `Space` / `Delete` / `Return` | 暂存区 | 预览 / 移入废纸篓 / 打开 |
 
-## 环境要求与构建
+### 安装与构建
 
-* **系统要求**：macOS 13.0 及以上
-* **构建方式**：使用 Xcode 打开项目或通过 Swift / `xcodebuild` 直接编译运行（无需额外包管理工具）。
+- **安装**：从 [Releases](https://github.com/wilsonma0721-bit/QuickNote-For-MAC/releases/latest) 下载 zip → 解压 → **拖入「应用程序」文件夹**再运行（避免 macOS 隔离机制阻止自动更新）。未签名应用首次打开：右键 →「打开」。
+- **系统要求**：macOS 13.0+（Apple Silicon）。
+- **从源码构建**（无需 Xcode 工程，纯 swiftc）：
 
-## 数据存储位置
+```bash
+cd QuickNote
+mkdir -p QuickNote.app/Contents/MacOS QuickNote.app/Contents/Resources
+cp Info.plist QuickNote.app/Contents/Info.plist
+cp AppIcon.icns QuickNote.app/Contents/Resources/
+xcrun swiftc -O -target arm64-apple-macos13.0 \
+  -framework AppKit -framework Carbon -framework QuickLookThumbnailing \
+  -framework Quartz -framework WebKit \
+  -o QuickNote.app/Contents/MacOS/QuickNote *.swift
+codesign --force --sign - QuickNote.app
+open QuickNote.app
+```
 
-* **笔记内容**：`~/Library/Application Support/QuickNote/note.md`
-* **暂存文件**：`~/Library/Application Support/QuickNote/Shelf/`
-* # QuickNote
-ENGLISH🇬🇧 Version
-A lightweight, native macOS floating scratchpad and temporary file shelf.
+### 自动发版
 
-Always-on-top translucent frosted-glass panel featuring a real-time plain-text note editor on top and a temporary file staging area (Shelf) on the bottom, toggled instantly via a global hotkey.
+推送 `v*` 标签（如 `git tag v1.3.0 && git push origin v1.3.0`）即触发 GitHub Actions：同步版本号 → 编译 → 打包 zip → 自动创建 Release 并生成更新日志。客户端「检查更新」即可收到。
 
-## Key Features
+### 数据存储
 
-* **Lightweight & Native**: Built purely with AppKit with zero third-party dependencies. Lives quietly in the Menu Bar without cluttering your Dock.
-* **Instant Plain-Text Notes**: Automatically focuses the editor on launch, saves atomically in real time (`~/Library/Application Support/QuickNote/note.md`), and supports full Undo/Redo and one-click copy.
-* **Temporary File Shelf**:
-  * Drag and drop files, images, or PDFs anywhere onto the panel, or simply paste with `Cmd + V`.
-  * Non-destructive copy-in/copy-out workflow—original files remain untouched, and deleted items are safely moved to the Trash.
-  * Press `Space` for Quick Look preview, or right-click to reveal items in Finder.
-* **Flexible Window Controls**:
-  * Drag the top title bar across multiple displays and resize freely from all 8 edges and corners.
-  * Adjust the split ratio between the note editor and file shelf via a draggable divider.
-  * Customize frosted-glass background opacity (20%–100%, double-click slider to reset) while keeping text and icons crisp.
-* **Global Hotkey**: Toggle visibility anywhere with `⌘N` (customizable with automatic conflict detection and fallback).
+- 笔记：`~/Library/Application Support/QuickNote/note.md`
+- 暂存文件：`~/Library/Application Support/QuickNote/Shelf/`
+- 偏好设置：`UserDefaults`（bundle id `local.quicknote.QuickNote`）
 
-## Shortcuts
+---
+
+## ENGLISH 🇬🇧
+
+An always-on-top translucent frosted-glass panel: a real-time plain-text note editor on top, a temporary file shelf below, toggled instantly via a global hotkey. **Built purely with AppKit, zero third-party dependencies.** Lives in the Menu Bar, never in the Dock.
+
+### Key Features
+
+- **Instant notes** with atomic auto-save (`~/Library/Application Support/QuickNote/note.md`) and full Undo/Redo.
+- **Find** (`⌘F`): Chrome-style highlight & jump in notes + Finder-style live filtering in the shelf.
+- **One-key export**: `⌘↩` Markdown, `⌘⇧E` publication-grade PDF (full LaTeX documents: sections, theorems, booktabs tables, equation numbering, cross-references) — straight to Downloads, no dialogs.
+- **LaTeX preview** (`⌘⇧L`): render `$...$`, `$$...$$`, `\[...\]`, align/matrices inline in the panel; press again to return to source. Source & saved file are never modified. Offline Unicode fallback included.
+- **File shelf**: drag in or paste (`⌘V`) files/images/PDFs; copy-in/copy-out keeps originals untouched; `Space` for Quick Look, `Delete` to Trash (recoverable); file-level `⌘C`/`⌘V`.
+- **Free-form window**: multi-display title-bar dragging, 8-direction edge/corner resize, draggable split divider, 20–100% background opacity (text stays crisp).
+- **Auto-update** via GitHub Releases: menu-bar "Check for Updates…", daily silent check, skip-version support, verified atomic self-replacement & relaunch.
+
+### Shortcuts
 
 | Shortcut | Scope | Action |
-| :--- | :--- | :--- |
-| `⌘ + N` | Global | Show / Hide floating panel (customizable in settings) |
-| `⌘ + +` / `⌘ + -` | In-Panel | Scale window size proportionally |
-| `⌘ + 0` | In-Panel | Reset window to default size (360×480) |
-| `⌘ + V` | In-Panel | Add files/images from clipboard to Shelf, or paste plain text into editor |
-| `Space` | File Shelf | Toggle Quick Look preview |
-| `Delete` | File Shelf | Move selected item(s) to Trash |
-| `Return` | File Shelf | Open selected item(s) with default app |
+|---|---|---|
+| `⌘N` | Global | Show / hide panel (customizable) |
+| `⌘F` | Panel | Find in notes & shelf (customizable) |
+| `⌘↩` | Panel | Export Markdown to Downloads |
+| `⌘⇧E` | Panel | Export PDF to Downloads (customizable) |
+| `⌘⇧L` | Panel | Toggle LaTeX rendering ⇄ source (customizable) |
+| `⌘+` / `⌘-` / `⌘0` | Panel | Zoom in / out / reset window |
+| `⌘V` | Panel | Clipboard files/images → shelf; plain text → editor |
+| `Space` / `Delete` / `Return` | Shelf | Preview / Trash / Open |
 
-## Requirements & Build
+### Install & Build
 
-* **Requirements**: macOS 13.0 or later
-* **Build**: Open the project in Xcode or compile directly using Swift / `xcodebuild` (no package manager required).
+- **Install**: download the zip from [Releases](https://github.com/wilsonma0721-bit/QuickNote-For-MAC/releases/latest), unzip, and **move into /Applications** before running (so auto-update can replace the bundle). Unsigned app first launch: right-click → Open.
+- **Requires**: macOS 13.0+ (Apple Silicon).
+- **Build from source** (no Xcode project needed — plain `swiftc`; see the Chinese section above for the exact command).
 
-## Data Storage
+### Release Automation
 
-* **Notes**: `~/Library/Application Support/QuickNote/note.md`
-* **Staged Files**: `~/Library/Application Support/QuickNote/Shelf/`
+Push a `v*` tag → GitHub Actions syncs the version, builds, packages the zip, and publishes a Release with auto-generated notes. The in-app updater picks it up automatically.
+
+### Data Locations
+
+- Notes: `~/Library/Application Support/QuickNote/note.md`
+- Shelf files: `~/Library/Application Support/QuickNote/Shelf/`
+- Preferences: `UserDefaults` (bundle id `local.quicknote.QuickNote`)
+
+---
+
+## License
+
+Personal project. All rights reserved by the author unless stated otherwise.

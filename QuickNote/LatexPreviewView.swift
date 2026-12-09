@@ -1,0 +1,368 @@
+//
+//  LatexPreviewView.swift
+//  QuickNote
+//
+//  LaTeX 公式渲染預覽（純 AppKit + 系統 WebKit，無第三方 Swift 依賴）：
+//  ・解析編譯器一律來自 LatexRenderEngine（與 PDF 匯出同源，結構完全一致）。
+//  ・透明 WKWebView 疊毛玻璃：drawsBackground=false + CSS transparent；
+//    深淺色跟隨系統（viewDidChangeEffectiveAppearance → JS 換主題類）。
+//  ・載入策略：輕量占位「正在載入排版引擎…」，嚴格等 marked（非完整 LaTeX 時）、
+//    KaTeX JS、KaTeX CSS、document.fonts.ready 全部就緒後一次性正式渲染；
+//    每 CDN 節點 8000ms 超時、三 CDN 依次兜底；僅全部失敗（真離線）才啟用
+//    Unicode 降級並於頂部顯示半透明小字「離線模式」。
+//  ・資源等待期間多次切換/修改 → 只保留最新 pending Base64，就緒後渲染最新一份。
+//  ・單一數據源：只讀 textView.string，絕不回頭改 textStorage / note.md。
+//  ・安全：外鏈交 NSWorkspace；拒絕檔案拖放導航；弱引用橋防循環引用。
+//
+
+import AppKit
+import WebKit
+
+final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandler {
+
+    private static let bridgeName = "latexBridge"
+
+    private var webView: WKWebView?
+    private var pageLoaded = false
+    private var pendingBase64: String?
+
+    /// 正式渲染完成回呼（恢復捲動比例用）
+    var onRenderReady: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit {
+        webView?.configuration.userContentController
+            .removeScriptMessageHandler(forName: Self.bridgeName)
+        webView?.navigationDelegate = nil
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    // MARK: - 對外
+
+    /// 渲染原始筆記（原始碼永遠只來自 textView.string）
+    func render(text: String) {
+        ensureWebView()
+        let b64 = Data(text.utf8).base64EncodedString()
+        // base64 字元集安全（A–Z a–z 0–9 + / =），直接嵌入 JS 字串無截斷風險
+        webView?.evaluateJavaScript("window.renderLatexNote('\(b64)', \(isDarkAppearance))",
+                                    completionHandler: nil)
+    }
+
+    /// 目前垂直捲動比例（0.0–1.0；不可捲動時 0）
+    func scrollFraction(completion: @escaping (CGFloat) -> Void) {
+        if let wv = webView {
+            wv.evaluateJavaScript("window.__scrollFraction ? window.__scrollFraction() : 0") { v, _ in
+                completion(CGFloat((v as? Double) ?? 0))
+            }
+        } else {
+            completion(0)
+        }
+    }
+
+    /// 依比例恢復捲動位置
+    func restoreScrollFraction(_ f: CGFloat) {
+        webView?.evaluateJavaScript("window.__setScrollFraction && window.__setScrollFraction(\(f))",
+                                    completionHandler: nil)
+    }
+
+    func focusPreview() {
+        window?.makeFirstResponder(webView)
+    }
+
+    // MARK: - 深淺色跟隨
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        guard pageLoaded else { return }
+        webView?.evaluateJavaScript("window.__setTheme && window.__setTheme(\(isDarkAppearance))",
+                                    completionHandler: nil)
+    }
+
+    private var isDarkAppearance: Bool {
+        effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+
+    // MARK: - WKWebView 懶加載（常駐複用）
+
+    private func ensureWebView() {
+        guard webView == nil else { return }
+        let controller = WKUserContentController()
+        controller.add(WeakLatexMessageHandler(self), name: Self.bridgeName)
+        let config = WKWebViewConfiguration()
+        config.userContentController = controller
+
+        let wv = WKWebView(frame: bounds, configuration: config)
+        wv.navigationDelegate = self
+        wv.autoresizingMask = [.width, .height]
+        wv.setValue(false, forKey: "drawsBackground")   // 透明底：露出毛玻璃
+        // 註销拖放目標註冊：渲染態拖入檔案仍由 NoteContentView 收納，頁面絕不導航
+        wv.unregisterDraggedTypes()
+        addSubview(wv)
+        webView = wv
+
+        wv.loadHTMLString(Self.makeHTML(isDark: isDarkAppearance),
+                          baseURL: URL(string: "https://cdn.jsdelivr.net"))
+    }
+
+    // MARK: - WKNavigationDelegate（連結與拖放安全）
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        pageLoaded = true
+        if let b64 = pendingBase64 {
+            pendingBase64 = nil
+            webView.evaluateJavaScript("window.renderLatexNote('\(b64)', \(isDarkAppearance))",
+                                       completionHandler: nil)
+        }
+    }
+
+    func webView(_ webView: WKWebView,
+                 decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if navigationAction.navigationType == .other,
+           navigationAction.targetFrame?.isMainFrame == true,
+           navigationAction.request.url?.scheme == "https" || navigationAction.request.url == nil {
+            decisionHandler(.allow)
+            return
+        }
+        if let url = navigationAction.request.url,
+           url.scheme == "http" || url.scheme == "https" {
+            NSWorkspace.shared.open(url)
+        }
+        decisionHandler(.cancel)
+    }
+
+    // MARK: - JS 橋（正式渲染完成通知）
+
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        guard message.name == Self.bridgeName else { return }
+        if let dict = message.body as? [String: Any],
+           (dict["status"] as? String) == "rendered" {
+            onRenderReady?()
+        }
+    }
+
+    // MARK: - HTML 外殼（宿主差異僅 CSS 主題與橋接；編譯器來自共用引擎）
+
+    private static func makeHTML(isDark: Bool) -> String {
+        let head = ##"""
+                <!DOCTYPE html>
+                <html lang="zh-Hant">
+                <head>
+                <meta charset="utf-8">
+                <style>
+                  * { box-sizing: border-box; }
+                  html, body {
+                    margin: 0; padding: 0;
+                    background: transparent !important;
+                    font-family: -apple-system, "PingFang TC", "PingFang SC", sans-serif;
+                    font-size: 13px; line-height: 1.65;
+                  }
+                  /* 深淺色自適應：一律 CSS 變量 / currentColor / rgba，絕不寫死白底黑字 */
+                  body {
+                    --qn-fg: #1f2328;
+                    --qn-muted: rgba(60, 60, 67, 0.62);
+                    --qn-faint: rgba(60, 60, 67, 0.4);
+                    --qn-border: rgba(120, 120, 128, 0.36);
+                    --qn-block-bg: rgba(120, 120, 128, 0.12);
+                    --qn-accent: #3b82f6;
+                    --qn-link: #2f6fd6;
+                    color: var(--qn-fg);
+                  }
+                  body.dark {
+                    --qn-fg: #eceff4;
+                    --qn-muted: rgba(235, 235, 245, 0.62);
+                    --qn-faint: rgba(235, 235, 245, 0.4);
+                    --qn-border: rgba(235, 235, 245, 0.28);
+                    --qn-block-bg: rgba(235, 235, 245, 0.1);
+                    --qn-accent: #6ea8ff;
+                    --qn-link: #7db4ff;
+                  }
+                  #content { padding: 8px 10px 16px; word-wrap: break-word; overflow-wrap: break-word; }
+                  .qn-placeholder { opacity: 0.5; font-size: 12px; padding: 4px 2px; }
+                  .offline-badge {
+                    font-size: 10px; color: var(--qn-faint);
+                    margin: 0 0 6px; user-select: none; -webkit-user-select: none;
+                  }
+                  /* 一般 Markdown 元素 */
+                  #content p { margin: 0 0 0.7em; }
+                  h1, h2, h3, h4 { line-height: 1.3; margin: 1em 0 0.45em; font-weight: 700; }
+                  h1 { font-size: 1.5em; border-bottom: 1px solid var(--qn-border); padding-bottom: 0.25em; }
+                  h2 { font-size: 1.28em; }
+                  h3 { font-size: 1.12em; }
+                  ul, ol { margin: 0.3em 0 0.8em 1.5em; padding: 0; }
+                  li { margin-bottom: 0.25em; }
+                  blockquote { border-left: 3px solid var(--qn-border); padding-left: 0.9em; margin: 0 0 0.8em; color: var(--qn-muted); }
+                  pre {
+                    white-space: pre-wrap; background: var(--qn-block-bg);
+                    padding: 8px 10px; border-radius: 6px;
+                    font-family: ui-monospace, Menlo, monospace; font-size: 12px; overflow-x: auto;
+                  }
+                  code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: var(--qn-block-bg); border-radius: 3px; padding: 0 3px; }
+                  pre code { background: none; padding: 0; }
+                  .plain-note { white-space: pre-wrap; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+                  table { border-collapse: collapse; margin: 0 0 0.8em; }
+                  th, td { border: 1px solid var(--qn-border); padding: 4px 9px; }
+                  a { color: var(--qn-link); }
+                  hr { border: none; border-top: 1px solid var(--qn-border); }
+                  /* 公式：長公式橫向捲動，窄面板不撐破 */
+                  .katex-display { margin: 0.9em 0; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+                  .katex { font-size: 1.06em; }
+                  .math-fallback { font-family: "STIX Two Math", "Cambria Math", serif; }
+                  .math-block-fallback { display: block; text-align: center; margin: 0.9em 0; overflow-x: auto; white-space: nowrap; }
+                  /* 完整 LaTeX 文檔結構（與 PDF 匯出同一編譯器輸出，此處補齊毛玻璃主題） */
+                  .doc-title-block { text-align: center; margin: 0 0 1.4em; }
+                  .doc-title { font-size: 1.5em; font-weight: 700; line-height: 1.35; margin-bottom: 0.35em; }
+                  .doc-author { font-size: 1.02em; color: var(--qn-muted); margin-bottom: 0.15em; }
+                  .doc-date { font-size: 0.92em; color: var(--qn-faint); }
+                  .doc-abstract { margin: 1em 1.4em 1.4em; font-size: 0.95em; }
+                  .doc-abstract-title { text-align: center; font-weight: 700; margin-bottom: 0.35em; }
+                  h2.ltx-sec { font-size: 1.28em; margin: 1.2em 0 0.5em; border: none; padding-bottom: 0; }
+                  h3.ltx-subsec { font-size: 1.1em; margin: 1em 0 0.4em; }
+                  .ltx-theorem {
+                    margin: 0.9em 0; padding: 0.6em 0.85em;
+                    background: var(--qn-block-bg); border-left: 3px solid var(--qn-accent);
+                    border-radius: 0 6px 6px 0;
+                  }
+                  .ltx-thm-head { font-weight: 700; margin-right: 0.4em; }
+                  .ltx-proof { margin: 0.7em 0 1em; }
+                  .ltx-proof-head { font-style: italic; font-weight: 600; margin-right: 0.4em; }
+                  .ltx-qed { float: right; }
+                  figure.ltx-table { margin: 1em 0; text-align: center; overflow-x: auto; }
+                  .ltx-caption { font-size: 0.92em; margin-bottom: 0.45em; font-weight: 600; color: var(--qn-muted); }
+                  table.booktabs { border-collapse: collapse; margin: 0 auto; min-width: 60%; border-top: 2px solid currentColor; border-bottom: 2px solid currentColor; }
+                  table.booktabs th, table.booktabs td { border: none; padding: 5px 12px; }
+                  table.booktabs tr.midrule td, table.booktabs tr.midrule th { border-bottom: 1px solid currentColor; }
+                  .ltx-footnotes { margin-top: 1.8em; padding-top: 0.5em; border-top: 1px solid var(--qn-border); font-size: 0.86em; color: var(--qn-muted); }
+                  .ltx-bib { margin-top: 1.4em; }
+                  .ltx-bibitem { margin-bottom: 0.35em; padding-left: 2.2em; text-indent: -2.2em; }
+                  a.ltx-ref { color: var(--qn-link); text-decoration: none; }
+                </style>
+                </head>
+                <body class="__THEME__">
+                <div id="content"><div class="qn-placeholder">正在載入排版引擎…</div></div>
+                <script>
+        """##
+
+        let host = ##"""
+                const bridge = window.webkit.messageHandlers.latexBridge;
+                const content = document.getElementById("content");
+
+                // ── 宿主狀態：只保留最新 pending；引擎就緒前絕不出半成品 ──
+                let engineReady = false;
+                let katexReady = false;
+                let pendingB64 = null;
+                let pendingDark = document.body.classList.contains("dark");
+
+                function emitUnicode(tex, displayMode) {
+                  const u = escapeHTML(latexToUnicode(tex));
+                  return displayMode
+                    ? '<span class="math-fallback math-block-fallback">' + u + "</span>"
+                    : '<span class="math-fallback">' + u + "</span>";
+                }
+
+                function doRender(b64, dark) {
+                  window.__setTheme(dark);
+                  const raw = decodeUTF8Base64(b64);
+                  const isFullLatex = /\\documentclass\b|\\begin\{document\}/.test(raw);
+                  // 真離線（全部 CDN 失敗）才走 Unicode 降級；PDF 宿主不受影響
+                  const fallback = katexReady ? null : emitUnicode;
+                  let html;
+                  try {
+                    html = renderMarkdownAndLatex(raw, katexReady, fallback);
+                  } catch (e) {
+                    html = '<div class="plain-note">' + escapeHTML(raw) + "</div>";
+                  }
+                  if (!katexReady) {
+                    html = '<div class="offline-badge">離線模式</div>' + html;
+                  }
+                  content.innerHTML = html;
+                  requestAnimationFrame(() => bridge.postMessage({ status: "rendered" }));
+                }
+
+                window.__setTheme = function(dark) {
+                  document.body.classList.toggle("dark", !!dark);
+                };
+                window.__scrollFraction = function() {
+                  const el = document.scrollingElement || document.documentElement;
+                  const max = el.scrollHeight - el.clientHeight;
+                  return max > 0 ? el.scrollTop / max : 0;
+                };
+                window.__setScrollFraction = function(f) {
+                  const el = document.scrollingElement || document.documentElement;
+                  const max = el.scrollHeight - el.clientHeight;
+                  el.scrollTop = Math.max(0, Math.min(1, f)) * max;
+                };
+
+                window.renderLatexNote = function(b64, dark) {
+                  pendingB64 = b64;          // 多次切換只留最新一份
+                  pendingDark = dark;
+                  window.__setTheme(dark);
+                  if (engineReady) {
+                    const b = pendingB64, d = pendingDark;
+                    pendingB64 = null;
+                    doRender(b, d);
+                  }
+                  // 未就緒：保持占位提示，boot 完成後渲染最新 pending
+                };
+
+                // ── 暖啟動：嚴格等全部資源就緒再一次性正式渲染 ──
+                (async function() {
+                  const [markedOK, katexOK, cssOK] = await Promise.all([
+                    loadScript([
+                      "https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js",
+                      "https://unpkg.com/marked@12.0.2/marked.min.js",
+                      "https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"
+                    ]),
+                    loadScript([
+                      "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js",
+                      "https://unpkg.com/katex@0.16.11/dist/katex.min.js",
+                      "https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.js"
+                    ]),
+                    loadCSS([
+                      "https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css",
+                      "https://unpkg.com/katex@0.16.11/dist/katex.min.css",
+                      "https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.css"
+                    ])
+                  ]);
+                  if (document.fonts && document.fonts.ready) {
+                    await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 3000))]);
+                  }
+                  // 嚴格 CSS 就緒才啟用 KaTeX（防無樣式 MathML 重影）
+                  katexReady = katexOK && cssOK && typeof katex !== "undefined";
+                  engineReady = true;
+                  if (pendingB64 !== null) {
+                    const b = pendingB64, d = pendingDark;
+                    pendingB64 = null;
+                    doRender(b, d);
+                  } else {
+                    content.innerHTML = '<div class="qn-placeholder">按快捷鍵或工具列按鈕渲染筆記</div>';
+                  }
+                })();
+        """##
+
+        let html = head + "\n" + LatexRenderEngine.compilerJS + "\n"
+                 + LatexRenderEngine.unicodeFallbackJS + "\n" + host
+                 + "\n</script>\n</body>\n</html>"
+        return html.replacingOccurrences(of: "__THEME__", with: isDark ? "dark" : "")
+    }
+}
+
+// MARK: - 弱引用橋（防 WKUserContentController 循環引用）
+
+private final class WeakLatexMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ target: WKScriptMessageHandler) { self.target = target }
+
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}

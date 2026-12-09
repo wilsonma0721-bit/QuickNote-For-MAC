@@ -1,0 +1,150 @@
+//
+//  FindBarView.swift
+//  QuickNote
+//
+//  緊湊查找條（純原生 AppKit，零依賴）：
+//  輸入框 + 匹配計數（1/5）+ ↑↓ 循環跳轉 + × 關閉。
+//  半透明毛玻璃底（NSVisualEffectView），懸浮於標題列右側。
+//  Enter / ↓ = 下一個；Shift+Enter / ↑ = 上一個；Esc = 關閉。
+//
+
+import AppKit
+import Carbon.HIToolbox
+
+final class FindBarView: NSVisualEffectView, NSTextFieldDelegate {
+
+    let field = NSTextField()
+    private let countLabel = NSTextField(labelWithString: "")
+    var onChange: ((String) -> Void)?
+    var onNext: (() -> Void)?
+    var onPrevious: (() -> Void)?
+    var onClose: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        material = .hudWindow
+        blendingMode = .withinWindow
+        state = .active
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.masksToBounds = true
+        layer?.borderWidth = 0.5
+        layer?.borderColor = NSColor.separatorColor.cgColor
+
+        field.placeholderString = "查找"
+        field.font = .systemFont(ofSize: 12)
+        field.delegate = self
+        field.focusRingType = .none
+        field.isBordered = false
+        field.drawsBackground = false
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        countLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+        countLabel.textColor = .secondaryLabelColor
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+        countLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+        let up = makeButton(symbol: "chevron.up", tip: "上一個（⇧↩）",
+                            action: #selector(prevPressed))
+        let down = makeButton(symbol: "chevron.down", tip: "下一個（↩）",
+                              action: #selector(nextPressed))
+        let close = makeButton(symbol: "xmark", tip: "關閉（⎋）",
+                               action: #selector(closePressed))
+
+        let stack = NSStackView(views: [field, countLabel, up, down, close])
+        stack.orientation = .horizontal
+        stack.spacing = 4
+        stack.edgeInsets = NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 6)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            ])
+        // 窄視窗時允許輸入框被壓短（可破約束），避免整條查找列約束衝突
+        let minField = field.widthAnchor.constraint(greaterThanOrEqualToConstant: 56)
+        minField.priority = NSLayoutConstraint.Priority(999)
+        minField.isActive = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 掛載進視窗取得正確 effectiveAppearance 時立即重解析邊框色（防深色下首開偏亮）
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            self.layer?.borderColor = NSColor.separatorColor.cgColor
+        }
+    }
+
+    /// 深淺色切換時刷新邊框色（cgColor 不會自動跟隨動態 NSColor）
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            self.layer?.borderColor = NSColor.separatorColor.cgColor
+        }
+    }
+
+    private func makeButton(symbol: String, tip: String, action: Selector) -> NSButton {
+        let b = NSButton(title: "", target: self, action: action)
+        b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
+        b.imagePosition = .imageOnly
+        b.isBordered = false
+        b.contentTintColor = .secondaryLabelColor
+        b.toolTip = tip
+        b.translatesAutoresizingMaskIntoConstraints = false
+        b.widthAnchor.constraint(equalToConstant: 18).isActive = true
+        return b
+    }
+
+    func setCount(current: Int, total: Int) {
+        if total == 0 {
+            countLabel.stringValue = field.stringValue.isEmpty ? "" : "0/0"
+            countLabel.textColor = field.stringValue.isEmpty
+                ? .secondaryLabelColor : .systemRed
+        } else {
+            countLabel.stringValue = "\(current)/\(total)"
+            countLabel.textColor = .secondaryLabelColor
+        }
+    }
+
+    func focusField() {
+        window?.makeFirstResponder(field)
+        // 全選填入的文字，方便直接改詞
+        field.currentEditor()?.selectAll(nil)
+    }
+
+    // MARK: 輸入即時回调
+    func controlTextDidChange(_ obj: Notification) {
+        onChange?(field.stringValue)
+    }
+
+    // MARK: 鍵盤：Enter / Shift+Enter / Esc / ↑↓
+    func control(_ control: NSControl, textView: NSTextView,
+                 doCommandBy commandSelector: Selector) -> Bool {
+        switch commandSelector {
+        case #selector(NSResponder.insertNewline(_:)):
+            if NSEvent.modifierFlags.contains(.shift) { onPrevious?() } else { onNext?() }
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            onClose?()
+            return true
+        case #selector(NSResponder.moveUp(_:)):
+            onPrevious?()
+            return true
+        case #selector(NSResponder.moveDown(_:)):
+            onNext?()
+            return true
+        default:
+            return false
+        }
+    }
+
+    @objc private func prevPressed() { onPrevious?() }
+    @objc private func nextPressed() { onNext?() }
+    @objc private func closePressed() { onClose?() }
+}

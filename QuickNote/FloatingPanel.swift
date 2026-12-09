@@ -1,0 +1,554 @@
+//
+//  FloatingPanel.swift
+//  QuickNote
+//
+//  自由懸浮面板（精簡版）：
+//  ・無邊框 + .resizable：四邊/四角由 macOS 原生縮放
+//  ・移動：TitleBarDragView.mouseDown → window.performDrag(with:)，
+//    交由 WindowServer 原生處理（全螢幕 2D、跨多螢幕、順滑跟手）
+//  ・不再有右緣吸附、自訂縮放條、手寫座標運算
+//
+
+import AppKit
+import Carbon.HIToolbox   // kVK_Return 等硬體鍵碼
+
+final class FloatingPanel: NSPanel {
+
+    init(contentRect: NSRect) {
+        super.init(contentRect: contentRect,
+                   styleMask: [.borderless,
+                               .resizable,
+                               .nonactivatingPanel],
+                   backing: .buffered,
+                   defer: false)
+
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        isMovable = true
+        isMovableByWindowBackground = false   // 只允許標題列拖曳，防選字/拖檔誤移
+        hidesOnDeactivate = false
+
+        isFloatingPanel = true
+        becomesKeyOnlyIfNeeded = false        // 點任何區域立即成為 Key
+        acceptsMouseMovedEvents = true        // 未聚焦也派送 mouseMoved → 邊緣游標即時切換
+        animationBehavior = .none
+
+        minSize = NSSize(width: 280, height: 320)
+        maxSize = NSSize(width: 1200, height: 1600)
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    /// 八方向縮放結束（mouseUp）回呼：控制器立即持久化 frame
+    var onEdgeResizeEnded: (() -> Void)?
+
+    // MARK: - Cmd+= / Cmd+- / Cmd+0 縮放、Cmd+V 智慧貼上
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // 焦點在查找條或任何行內輸入框（如工作區原地重命名 field editor）→ 放行給文字編輯
+        if focusIsInActiveFieldEditor() {
+            return super.performKeyEquivalent(with: event)
+        }
+        // LSUIElement + nonactivatingPanel：NSApp 未激活時主選單 key equivalent
+        // 不可靠（⇧ 大寫字符 / 輸入法匹配失敗）→ 以硬體 keyCode + carbonModifiers
+        // 精準比對使用者設定，直接派發給 NoteContentView（不經響應鏈 target=nil）
+        if dispatchPanelAction(for: event, flags: flags) {
+            return true
+        }
+        // ⌘= 與 ⌘⇧=（美式鍵盤的 ⌘+）都可放大
+        if (flags == .command || flags == [.command, .shift]),
+           let chars0 = event.charactersIgnoringModifiers, chars0 == "=" || chars0 == "+" {
+            scalePanel(by: 1.15)
+            return true
+        }
+        if flags == .command, let chars = event.charactersIgnoringModifiers {
+            switch chars {
+            case "-", "_":
+                scalePanel(by: 1 / 1.15)
+                return true
+            case "0":
+                resetPanelSize()
+                return true
+            case "v":
+                // 剪貼板是檔案/PDF/圖片 → 收進工作區；純文字 → 放行貼進編輯器
+                if FileShelfStore.shared.addFromPasteboard(ignoringText: false) {
+                    return true
+                }
+            default:
+                break
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    /// 硬體層派發：查找 / 匯出 PDF / 匯出 Markdown（⌘↩）
+    /// 錄製快捷鍵期間（設定窗為 key window）不攔截，讓錄製監聽先拿到事件
+    private func dispatchPanelAction(for event: NSEvent,
+                                     flags: NSEvent.ModifierFlags) -> Bool {
+        // 設定窗錄製中面板非 key window → 自然放行給錄製監聽
+        guard isKeyWindow else { return false }
+        let carbon = HotKeyCombo.carbonModifiers(from: flags)
+        let code = UInt32(event.keyCode)
+        func matches(_ c: HotKeyCombo) -> Bool {
+            c.keyCode == code && c.carbonModifiers == carbon
+        }
+        guard let content = noteContentView() else { return false }
+        if matches(HotKeyCombo.loadFind()) {
+            content.openFind()
+            return true
+        }
+        if matches(HotKeyCombo.loadExportPDF()) {
+            content.exportPDF()
+            return true
+        }
+        // LaTeX 公式切換：WKWebView 持有焦點時 performKeyEquivalent 仍先於
+        // web 內容收到事件 → 渲染態再按同一快捷鍵必能切回源碼
+        if matches(HotKeyCombo.loadToggleLatex()) {
+            content.toggleLatexRender()
+            return true
+        }
+        if code == UInt32(kVK_Return), carbon == UInt32(cmdKey) {
+            content.exportMarkdown()
+            return true
+        }
+        return false
+    }
+
+    // 響應鏈兜底：firstResponder 停在本面板（拖曳標題列/分隔線後）時，
+    // 主選單 target=nil 的查找/匯出/LaTeX 動作由此轉發給內容視圖
+    @objc func openFind() { noteContentView()?.openFind() }
+    @objc func exportPDF() { noteContentView()?.exportPDF() }
+    @objc func exportMarkdown() { noteContentView()?.exportMarkdown() }
+    @objc func toggleLatexRender() { noteContentView()?.toggleLatexRender() }
+
+    /// 在 contentView 樹中定位 NoteContentView（contentView 是 EdgeResizeContainerView）
+    private func noteContentView() -> NoteContentView? {
+        func find(_ v: NSView?) -> NoteContentView? {
+            if let n = v as? NoteContentView { return n }
+            for s in v?.subviews ?? [] { if let r = find(s) { return r } }
+            return nil
+        }
+        return find(contentView)
+    }
+
+    /// 目前第一響應者是否位於查找條或任何 NSTextField 的行內編輯器（含工作區重命名）
+    private func focusIsInActiveFieldEditor() -> Bool {
+        if let editor = firstResponder as? NSTextView, editor.isFieldEditor {
+            return true
+        }
+        var cur = firstResponder as? NSView
+        while let c = cur {
+            if c is FindBarView { return true }
+            cur = c.superview
+        }
+        return false
+    }
+
+    /// 縮放/重設後確保標題列不頂出螢幕、主體仍在有效區域內
+    private func clampToScreen(_ f: NSRect) -> NSRect {
+        guard let vf = (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return f }
+        var r = f
+        r.size.width = min(r.width, vf.width)
+        r.size.height = min(r.height, vf.height)
+        r.origin.x = min(max(r.minX, vf.minX), vf.maxX - r.width)
+        r.origin.y = min(max(r.minY, vf.minY), vf.maxY - r.height)
+        return r
+    }
+
+    private func scalePanel(by factor: CGFloat) {
+        var f = frame
+        let center = NSPoint(x: f.midX, y: f.midY)
+        f.size.width = min(max(f.width * factor, minSize.width), maxSize.width)
+        f.size.height = min(max(f.height * factor, minSize.height), maxSize.height)
+        f.origin = NSPoint(x: center.x - f.width / 2, y: center.y - f.height / 2)
+        setFrame(clampToScreen(f), display: true, animate: false)
+    }
+
+    private func resetPanelSize() {
+        var f = frame
+        let center = NSPoint(x: f.midX, y: f.midY)
+        f.size = NSSize(width: 360, height: 480)
+        f.origin = NSPoint(x: center.x - f.width / 2, y: center.y - f.height / 2)
+        setFrame(clampToScreen(f), display: true, animate: false)
+    }
+}
+
+// MARK: - 八方向縮放（四邊 6pt + 四角 12×12pt，未聚焦懸停即生效）
+
+/// 邊/角方向組合：兩個方向同時成立即為邊角
+struct ResizeEdges: OptionSet {
+    let rawValue: Int
+    static let top    = ResizeEdges(rawValue: 1 << 0)
+    static let bottom = ResizeEdges(rawValue: 1 << 1)
+    static let left   = ResizeEdges(rawValue: 1 << 2)
+    static let right  = ResizeEdges(rawValue: 1 << 3)
+}
+
+/// 包住 NoteContentView 的縮放容器：
+/// ・NSTrackingArea（activeAlways + mouseMoved + cursorUpdate + inVisibleRect）
+///   覆蓋全視圖 → 視窗未聚焦時懸停邊角也能即時換游標
+/// ・mouseDown 命中邊/角熱區即攔截（acceptsFirstMouse = true，第一下就縮放）
+/// ・拖曳全程螢幕全域座標，對角邊緣固定錨點 + clamp → 撞最小尺寸不漂移
+final class EdgeResizeContainerView: NSView {
+
+    private static let edgeWidth: CGFloat = 6      // 四邊感應寬
+    private static let cornerSize: CGFloat = 12    // 四角感應正方形（優先判定）
+
+    private var activeEdges: ResizeEdges = []
+    private var resizing = false
+    private var startMouseLocation: NSPoint = .zero
+    private var startFrame: NSRect = .zero
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    /// 邊/角熱區內的點擊一律由容器自己接管（否則會先落到內層子視圖，
+    /// 例如編輯器或列表，導致邊緣無法縮放）
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        if bounds.contains(local), !edges(at: local).isEmpty {
+            return self
+        }
+        return super.hitTest(point)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds,
+                                       options: [.activeAlways, .mouseMoved, .mouseEnteredAndExited,
+                                                 .cursorUpdate, .inVisibleRect],
+                                       owner: self))
+    }
+
+    /// 從縮放邊直接移出視窗：復位邊緣狀態與游標（縮放拖曳中不干預）
+    override func mouseExited(with event: NSEvent) {
+        if !resizing && wasOnEdge {
+            wasOnEdge = false
+            NSCursor.arrow.set()
+        }
+        super.mouseExited(with: event)
+    }
+
+    /// 熱區命中：角落 12×12 優先，其次四邊 6pt；中央回空集合
+    private func edges(at point: NSPoint) -> ResizeEdges {
+        let b = bounds
+        var result: ResizeEdges = []
+
+        let nearLeft = point.x <= Self.cornerSize
+        let nearRight = point.x >= b.width - Self.cornerSize
+        let nearBottom = point.y <= Self.cornerSize
+        let nearTop = point.y >= b.height - Self.cornerSize
+
+        // 角落優先（12×12 正方形）
+        if nearLeft && nearTop { return [.top, .left] }
+        if nearRight && nearTop { return [.top, .right] }
+        if nearLeft && nearBottom { return [.bottom, .left] }
+        if nearRight && nearBottom { return [.bottom, .right] }
+
+        // 四邊（6pt）
+        if point.x <= Self.edgeWidth { result.insert(.left) }
+        if point.x >= b.width - Self.edgeWidth { result.insert(.right) }
+        if point.y <= Self.edgeWidth { result.insert(.bottom) }
+        if point.y >= b.height - Self.edgeWidth { result.insert(.top) }
+        return result
+    }
+
+    // MARK: 游標（未聚焦懸停即時切換）
+
+    /// 只在「邊緣→中央」過渡瞬間重置一次；中央移動不干預子視圖游標（防閃爍）
+    private var wasOnEdge = false
+
+    override func mouseMoved(with event: NSEvent) {
+        let e = edges(at: convert(event.locationInWindow, from: nil))
+        if !e.isEmpty {
+            cursor(for: e).set()
+            wasOnEdge = true
+        } else {
+            if wasOnEdge {
+                wasOnEdge = false
+                NSCursor.arrow.set()
+            }
+            super.mouseMoved(with: event)
+        }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        let e = edges(at: convert(event.locationInWindow, from: nil))
+        if !e.isEmpty {
+            cursor(for: e).set()
+        } else {
+            super.cursorUpdate(with: event)   // 中央區交給子視圖（I-Beam / 箭頭等）
+        }
+    }
+
+    private func cursor(for e: ResizeEdges) -> NSCursor {
+        switch e {
+        case [.left], [.right]:
+            return .resizeLeftRight
+        case [.top], [.bottom]:
+            return .resizeUpDown
+        case [.top, .left], [.bottom, .right]:
+            return Self.diagonalCursor(topLeftToBottomRight: true)
+        case [.top, .right], [.bottom, .left]:
+            return Self.diagonalCursor(topLeftToBottomRight: false)
+        default:
+            return .arrow
+        }
+    }
+
+    /// 對角線游標：macOS 15+ 用系統原生；13–14 自繪清晰雙向箭頭
+    private static func diagonalCursor(topLeftToBottomRight: Bool) -> NSCursor {
+        if #available(macOS 15.0, *) {
+            return NSCursor.frameResize(position: topLeftToBottomRight ? .topLeft : .topRight,
+                                        directions: .all)
+        }
+        return cachedDiagonalCursor(topLeftToBottomRight: topLeftToBottomRight)
+    }
+
+    private static var cursorCache: [Bool: NSCursor] = [:]
+
+    private static func cachedDiagonalCursor(topLeftToBottomRight: Bool) -> NSCursor {
+        if let c = cursorCache[topLeftToBottomRight] { return c }
+        let size: CGFloat = 20
+        // drawingHandler 版本自動適配 Retina 2x（lockFocus 已废弃且低解析度）
+        let img = NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in
+        NSColor.white.setStroke()
+        NSColor.black.setFill()
+
+        // 對角主軸（影像座標 Y 向上）：
+        // 左上↔右下 = (低X,高Y)↔(高X,低Y)；右上↔左下 = (高X,高Y)↔(低X,低Y)
+        let a = topLeftToBottomRight ? NSPoint(x: 4, y: 16) : NSPoint(x: 16, y: 16)
+        let b = topLeftToBottomRight ? NSPoint(x: 16, y: 4) : NSPoint(x: 4, y: 4)
+
+        // 黑色描邊底 + 白色主線（任何背景都清晰）
+        for (color, width) in [(NSColor.black, CGFloat(4.5)), (NSColor.white, CGFloat(2.2))] {
+            color.setStroke()
+            let line = NSBezierPath()
+            line.lineWidth = width
+            line.lineCapStyle = .round
+            line.move(to: a); line.line(to: b)
+            line.stroke()
+            // 兩端箭頭（V 形）
+            for (tip, dir) in [(b, CGFloat(1)), (a, CGFloat(-1))] {
+                let angle: CGFloat = topLeftToBottomRight ? -.pi / 4 : .pi / 4
+                let dx = cos(angle) * dir, dy = sin(angle) * dir
+                let arrow = NSBezierPath()
+                arrow.lineWidth = width
+                arrow.lineCapStyle = .round
+                arrow.lineJoinStyle = .round
+                let wing: CGFloat = 5
+                let p1 = NSPoint(x: tip.x - dx * wing - dy * wing * 0.55,
+                                 y: tip.y - dy * wing + dx * wing * 0.55)
+                let p2 = NSPoint(x: tip.x - dx * wing + dy * wing * 0.55,
+                                 y: tip.y - dy * wing - dx * wing * 0.55)
+                arrow.move(to: p1); arrow.line(to: tip); arrow.line(to: p2)
+                arrow.stroke()
+            }
+        }
+        return true
+        }
+        let cursor = NSCursor(image: img, hotSpot: NSPoint(x: size / 2, y: size / 2))
+        cursorCache[topLeftToBottomRight] = cursor
+        return cursor
+    }
+
+    // MARK: 拖曳縮放（全域座標 + 對角錨點 + clamp）
+
+    override func mouseDown(with event: NSEvent) {
+        let e = edges(at: convert(event.locationInWindow, from: nil))
+        guard !e.isEmpty, let panel = window as? FloatingPanel else {
+            super.mouseDown(with: event)
+            return
+        }
+        activeEdges = e
+        startMouseLocation = NSEvent.mouseLocation   // 螢幕全域座標
+        startFrame = panel.frame
+        resizing = true
+        panel.makeKey()
+        // 完整攔截：不進標題列拖曳、不進子視圖
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard resizing, let panel = window as? FloatingPanel else {
+            super.mouseDragged(with: event)
+            return
+        }
+        let current = NSEvent.mouseLocation
+        let dx = current.x - startMouseLocation.x
+        let dy = current.y - startMouseLocation.y
+
+        var newFrame = startFrame
+        let minS = panel.minSize, maxS = panel.maxSize
+
+        // 水平：拖哪邊動哪邊，對側邊緣死鎖為錨點
+        if activeEdges.contains(.right) {
+            let w = min(max(startFrame.width + dx, minS.width), maxS.width)
+            newFrame.size.width = w
+            newFrame.origin.x = startFrame.minX
+        } else if activeEdges.contains(.left) {
+            let w = min(max(startFrame.width - dx, minS.width), maxS.width)
+            newFrame.size.width = w
+            newFrame.origin.x = startFrame.maxX - w
+        }
+
+        // 垂直：螢幕 Y 向上為正
+        if activeEdges.contains(.top) {
+            let h = min(max(startFrame.height + dy, minS.height), maxS.height)
+            newFrame.size.height = h
+            newFrame.origin.y = startFrame.minY
+        } else if activeEdges.contains(.bottom) {
+            let h = min(max(startFrame.height - dy, minS.height), maxS.height)
+            newFrame.size.height = h
+            newFrame.origin.y = startFrame.maxY - h
+        }
+
+        panel.setFrame(newFrame, display: true, animate: false)
+        // windowDidResize → 控制器觸發 layoutDidChange（分割高度即時夾緊）
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard resizing, let panel = window as? FloatingPanel else {
+            super.mouseUp(with: event)
+            return
+        }
+        resizing = false
+        activeEdges = []
+        panel.onEdgeResizeEnded?()   // 立即持久化 QuickNote.panelFrame
+    }
+}
+
+// MARK: - 標題列空白處：原生視窗拖曳（無任何手寫座標）
+
+final class TitleBarDragView: NSView {
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeKey()
+        // WindowServer 原生拖曳：全螢幕任意 2D、跨螢幕、系統級跟手
+        window?.performDrag(with: event)
+    }
+}
+
+// MARK: - 筆記區 ↔ 工作區：可上下拖曳分隔線
+//
+//  1pt 細線 + 中央握把，8pt 熱區；全程全域座標（滑鼠不動視窗，無回饋震盪）。
+//  最小高度保護由內容視圖的夾緊函式統一負責。
+
+final class SplitDividerView: NSView {
+
+    var onHeightChanged: ((CGFloat) -> Void)?
+    var onDragEnded: ((CGFloat) -> Void)?
+    var currentHeight: (() -> CGFloat)?
+    var maxHeight: (() -> CGFloat)?
+
+    private let line = NSBox()
+    private let grip = NSView()
+
+    private var dragging = false
+    private var startMouseY: CGFloat = 0
+    private var startHeight: CGFloat = 0
+
+    static let hotZoneHeight: CGFloat = 8
+    static let minShelfHeight: CGFloat = 80
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+
+        line.boxType = .separator
+        addSubview(line)
+
+        grip.wantsLayer = true
+        grip.layer?.cornerRadius = 1.5
+        addSubview(grip)
+        refreshGripColor(hovered: false)
+    }
+
+    /// 語義色：深淺色模式都清晰；cgColor 須在當前外觀下解析
+    private var isGripHovered = false
+
+    private func refreshGripColor(hovered: Bool) {
+        isGripHovered = hovered
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            self.grip.layer?.backgroundColor = NSColor.labelColor
+                .withAlphaComponent(hovered ? 0.55 : 0.25).cgColor
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshGripColor(hovered: isGripHovered)   // 保留懸停狀態刷新
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { refreshGripColor(hovered: false) }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        line.frame = NSRect(x: 4, y: (bounds.height - 1) / 2,
+                            width: bounds.width - 8, height: 1)
+        grip.frame = NSRect(x: (bounds.width - 36) / 2,
+                            y: (bounds.height - 3) / 2,
+                            width: 36, height: 3)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeUpDown)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds,
+                                       options: [.mouseEnteredAndExited,
+                                                 .activeAlways, .inVisibleRect],
+                                       owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        refreshGripColor(hovered: true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        refreshGripColor(hovered: false)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let h = currentHeight?() else { return }
+        startMouseY = NSEvent.mouseLocation.y
+        startHeight = h
+        dragging = true
+        window?.makeKey()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard dragging else { return }
+        // 螢幕 Y 向上為正：分隔線往上拖 → 工作區變大
+        let deltaY = NSEvent.mouseLocation.y - startMouseY
+        let proposed = startHeight + deltaY
+        let upper = maxHeight?() ?? 400
+        onHeightChanged?(min(max(proposed, Self.minShelfHeight), upper))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard dragging else { return }
+        dragging = false
+        if let h = currentHeight?() { onDragEnded?(h) }
+    }
+}
