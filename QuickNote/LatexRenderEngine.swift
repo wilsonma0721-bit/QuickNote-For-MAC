@@ -202,7 +202,15 @@ enum LatexRenderEngine {
                   } else if (inner[idx + 1] === "\\" && braceDepth === 0 && envDepth === 0) {
                     rows.push(inner.slice(start, idx));
                     idx++;
-                    start = idx + 1;
+                    // \\[8pt] 等可選行距：消費緊跟的 [...]，避免殘留在下一行開頭
+                    let after = idx + 1;
+                    while (after < inner.length && (inner[after] === " " || inner[after] === "\t")) after++;
+                    if (inner[after] === "[") {
+                      const sp = readGroup(inner, after, "[", "]");
+                      if (sp) after = sp.end;
+                    }
+                    start = after;
+                    idx = after - 1;
                     continue;
                   }
                   idx++;
@@ -223,9 +231,29 @@ enum LatexRenderEngine {
               const refMap = {}; // label -> { num, id }
 
               // 1. 最先保護 \begin{verbatim} / \begin{lstlisting} / \verb
-              let s = rawTex.replace(/\\begin\{(verbatim|lstlisting)\}([\s\S]*?)\\end\{\1\}/g, (_, _env, code) => {
+              //    lstlisting 的可選參數 [language=..., caption=...] 以平衡讀取器消費，
+              //    不洩漏進代碼正文；caption 提取為清單標題
+              let s = rawTex.replace(/\\begin\{(verbatim|lstlisting)\}([\s\S]*?)\\end\{\1\}/g, (match, env, code, offset, whole) => {
+                const bodyStart = offset + ("\\begin{" + env + "}").length;
+                let opts = "";
+                let codeBody = code;
+                if (env === "lstlisting") {
+                  const og = readGroup(whole, bodyStart, "[", "]");
+                  if (og && og.end <= offset + match.length) {
+                    opts = og.content;
+                    codeBody = whole.slice(og.end, offset + match.length - ("\\end{" + env + "}").length);
+                  }
+                }
+                let capHTML = "";
+                const capM = opts.match(/caption\s*=\s*/);
+                if (capM) {
+                  const capPos = capM.index + capM[0].length;
+                  const cg = readGroup(opts, capPos);
+                  const capText = cg ? cg.content : (opts.slice(capPos).split(",")[0] || "").trim();
+                  if (capText) capHTML = `<div class="ltx-listing-caption">${escapeHTML(capText)}</div>`;
+                }
                 const id = `ZXQVERB${verbatimStore.length}ZXQ`;
-                verbatimStore.push(`<pre><code>${escapeHTML(code.replace(/^\n+|\n+$/g, ""))}</code></pre>`);
+                verbatimStore.push(capHTML + `<pre><code>${escapeHTML(codeBody.replace(/^\n+|\n+$/g, ""))}</code></pre>`);
                 return id;
               });
               s = s.replace(/\\verb([^a-zA-Z0-9\s])([\s\S]*?)\1/g, (_, _delim, code) => {
@@ -424,6 +452,11 @@ enum LatexRenderEngine {
                     const n = footnotes.length + 1;
                     footnotes.push(c);
                     return `<sup id="fnref-${n}"><a class="ltx-ref" href="#fn-${n}">[${n}]</a></sup>`;
+                  },
+                  thanks: c => {
+                    const n = footnotes.length + 1;
+                    footnotes.push(c);
+                    return `<sup id="fnref-${n}"><a class="ltx-ref" href="#fn-${n}">[${n}]</a></sup>`;
                   }
                 };
                 let changed = true;
@@ -468,9 +501,45 @@ enum LatexRenderEngine {
                   }
                 }
 
+                // 無花括號字號開關：\small 等影響其後同組文字 → 包 span 到組尾
+                const sizeSwitches = {
+                  tiny: "0.62em", scriptsize: "0.72em", footnotesize: "0.82em", small: "0.9em",
+                  normalsize: "1em", large: "1.15em", Large: "1.32em", LARGE: "1.5em",
+                  huge: "1.72em", Huge: "2em"
+                };
+                for (const [cmd, size] of Object.entries(sizeSwitches)) {
+                  const re = new RegExp("\\\\" + cmd + "(?![a-zA-Z])");
+                  let mSw;
+                  while ((mSw = re.exec(res)) !== null) {
+                    // 開關作用到其後同組文字：找最近的未匹配 } 或字串尾作為組尾
+                    let depth = 0, endPos = res.length;
+                    for (let k = mSw.index + mSw[0].length; k < res.length; k++) {
+                      if (res[k] === "{") depth++;
+                      else if (res[k] === "}") {
+                        if (depth === 0) { endPos = k; break; }
+                        depth--;
+                      }
+                    }
+                    res = res.slice(0, mSw.index)
+                        + `<span style="font-size:${size}">`
+                        + res.slice(mSw.index + mSw[0].length, endPos)
+                        + "</span>" + res.slice(endPos);
+                  }
+                }
+                // 排版控制命令：合理轉樣式或靜默剝離，絕不裸露源碼
+                res = res
+                  .replace(/\\and(?![a-zA-Z])/g, "&emsp;&emsp;")
+                  .replace(/\\noindent(?![a-zA-Z])/g, "")
+                  .replace(/\\centering(?![a-zA-Z])/g, "")
+                  .replace(/\\ragged(?:right|left)(?![a-zA-Z])/g, "")
+                  .replace(/\\(?:newpage|clearpage|pagebreak)(?![a-zA-Z])/g, "<br>")
+                  .replace(/\\hfill(?![a-zA-Z])/g, "&emsp;")
+                  .replace(/\\(?:small|med|big)skip(?![a-zA-Z])/g, " ")
+                  .replace(/\\vspace\*?\{[^{}]*\}/g, " ")
+                  .replace(/\\hspace\*?\{[^{}]*\}/g, "&ensp;");
                 // 處理特殊轉義字元與間距命令（交叉引用留待所有章節/表格掃描完後統一替換）
                 res = res
-                  .replace(/\\\\/g, "<br>")
+                  .replace(/\\\\(?:\s*\[[^\]]*\])?/g, "<br>")
                   .replace(/\\textbackslash(?:\{\})?/g, "&#92;")
                   .replace(/\\~(?:\{\})?/g, "~")
                   .replace(/\\\^(?:\{\})?/g, "^")
@@ -492,7 +561,8 @@ enum LatexRenderEngine {
               }
 
               // 5. 掃描章節、定理、表格、列表、摘要、文獻並維護計數器
-              let secCount = 0, subsecCount = 0, tabCount = 0, thmCount = 0, bibCount = 0;
+              let secCount = 0, subsecCount = 0, tabCount = 0, thmCount = 0, bibCount = 0, algCount = 0;
+              const tocEntries = [];
               const blockStore = [];
               function pushBlock(html) {
                 const id = `ZXQBLK${blockStore.length}ZXQ`;
@@ -521,6 +591,169 @@ enum LatexRenderEngine {
                 );
               });
 
+              // 算法偽代碼環境（algorithm + algorithmic / algpseudocode）
+              body = body.replace(/\\begin\{algorithm\}(?:\[[^\]]*\])?([\s\S]*?)\\end\{algorithm\}/g, (_, inner) => {
+                algCount++;
+                let capText = "";
+                const capIdx = inner.indexOf("\\caption");
+                if (capIdx !== -1) {
+                  const g = readGroup(inner, capIdx + 8);
+                  if (g) capText = g.content.replace(/\\label\{[^}]+\}/g, "").trim();
+                }
+                const lb = inner.match(/\\label\{([^}]+)\}/);
+                if (lb) refMap[lb[1].trim()] = { num: String(algCount), id: `alg-${algCount}` };
+
+                const algM = inner.match(/\\begin\{algorithmic\}(?:\[[^\]]*\])?([\s\S]*?)\\end\{algorithmic\}/);
+                let algHTML = "";
+                if (algM) {
+                  const numbered = /\\begin\{algorithmic\}\[1\]/.test(inner);
+                  let indent = 0, lineNo = 0;
+                  const kw = t => `<strong>${t}</strong>`;
+                  const lines = algM[1].split("\n").map(l => l.trim()).filter(l => l);
+                  const rows = [];
+                  for (const line of lines) {
+                    // 結束類指令先減縮進
+                    if (/^\\(EndFor|EndWhile|EndIf|Until)\b/.test(line)) indent = Math.max(0, indent - 1);
+                    if (/^\\Else\b/.test(line) || /^\\ElsIf\b/.test(line)) indent = Math.max(0, indent - 1);
+                    let html = "";
+                    const pad = `padding-left:${1.1 + indent * 1.4}em`;
+                    const numCell = numbered ? `<span class="ltx-alg-no">${++lineNo}:</span>` : "";
+                    let m;
+                    if ((m = line.match(/^\\Require\s+(.*)$/))) {
+                      html = `<div class="ltx-alg-line" style="${pad}">${kw("Require:")} ${formatInline(m[1])}</div>`;
+                    } else if ((m = line.match(/^\\Ensure\s+(.*)$/))) {
+                      html = `<div class="ltx-alg-line" style="${pad}">${kw("Ensure:")} ${formatInline(m[1])}</div>`;
+                    } else if ((m = line.match(/^\\State\s+(.*)$/))) {
+                      html = `<div class="ltx-alg-line" style="${pad}">${numCell}${formatInline(m[1])}</div>`;
+                    } else if ((m = line.match(/^\\For\{([\s\S]*)\}$/))) {
+                      html = `<div class="ltx-alg-line" style="${pad}">${numCell}${kw("for")} ${formatInline(m[1])} ${kw("do")}</div>`; indent++;
+                    } else if (/^\\EndFor\b/.test(line)) {
+                      html = `<div class="ltx-alg-line" style="${pad}">${kw("end for")}</div>`;
+                    } else if ((m = line.match(/^\\While\{([\s\S]*)\}$/))) {
+                      html = `<div class="ltx-alg-line" style="${pad}">${numCell}${kw("while")} ${formatInline(m[1])} ${kw("do")}</div>`; indent++;
+                    } else if (/^\\EndWhile\b/.test(line)) {
+                      html = `<div class="ltx-alg-line" style="${pad}">${kw("end while")}</div>`;
+                    } else if ((m = line.match(/^\\If\{([\s\S]*)\}$/))) {
+                      html = `<div class="ltx-alg-line" style="${pad}">${numCell}${kw("if")} ${formatInline(m[1])} ${kw("then")}</div>`; indent++;
+                    } else if ((m = line.match(/^\\ElsIf\{([\s\S]*)\}$/))) {
+                      html = `<div class="ltx-alg-line" style="${pad}">${numCell}${kw("else if")} ${formatInline(m[1])} ${kw("then")}</div>`; indent++;
+                    } else if (/^\\Else\b/.test(line)) {
+                      html = `<div class="ltx-alg-line" style="${pad}">${kw("else")}</div>`; indent++;
+                    } else if (/^\\EndIf\b/.test(line)) {
+                      html = `<div class="ltx-alg-line" style="${pad}">${kw("end if")}</div>`;
+                    } else if (/^\\Repeat\b/.test(line)) {
+                      html = `<div class="ltx-alg-line" style="${pad}">${numCell}${kw("repeat")}</div>`; indent++;
+                    } else if ((m = line.match(/^\\Until\{([\s\S]*)\}$/))) {
+                      html = `<div class="ltx-alg-line" style="${pad}">${kw("until")} ${formatInline(m[1])}</div>`;
+                    } else if ((m = line.match(/^\\Return\s*(.*)$/))) {
+                      html = `<div class="ltx-alg-line" style="${pad}">${numCell}${kw("return")} ${formatInline(m[1])}</div>`;
+                    } else if ((m = line.match(/^\\(Comment|caption|label)\b/))) {
+                      continue; // 已在上方處理或忽略
+                    } else {
+                      html = `<div class="ltx-alg-line" style="${pad}">${numCell}${formatInline(line)}</div>`;
+                    }
+                    rows.push(html);
+                  }
+                  algHTML = `<div class="ltx-algorithmic">${rows.join("")}</div>`;
+                }
+                return pushBlock(
+                  `<div class="ltx-algorithm" id="alg-${algCount}">` +
+                  (capText ? `<div class="ltx-caption">算法 ${algCount}：${formatInline(capText)}</div>` : "") +
+                  algHTML + `</div>`
+                );
+              });
+
+              // 表格解析核心：booktabs 三線表 + \multicolumn / \multirow / \cmidrule / 行距
+              function buildTabularHTML(specAndBody) {
+                const aligns = [...specAndBody[1].replace(/[^lcr]/g, "")].map(c =>
+                  c === "c" ? "center" : c === "r" ? "right" : "left"
+                );
+                // 分行：吸收 \\[4pt] 等可選行距參數
+                const rawRows = specAndBody[2]
+                  .replace(/\\toprule|\\bottomrule/g, "")
+                  .trim()
+                  .split(/\\\\(?:\s*\[[^\]]*\])?/);
+                const parsedRows = [];
+                const colSpans = []; // 每列剩餘 rowspan 計數（multirow 跨行佔位跳過）
+                for (let r of rawRows) {
+                  r = r.trim();
+                  if (!r) continue;
+                  // cmidrule(lr){a-b} / cline{a-b}：提取範圍後清理，不洩漏進單元格
+                  const cmRanges = [];
+                  r = r.replace(/\\cmidrule(?:\([^)]*\))?\{(\d+)-(\d+)\}|\\cline\{(\d+)-(\d+)\}/g,
+                    (_, a1, b1, a2, b2) => {
+                      cmRanges.push([parseInt(a1 || a2), parseInt(b1 || b2)]);
+                      return "";
+                    });
+                  const startsWithMid = /^\\midrule\b/.test(r);
+                  const endsWithMid = /\\midrule\s*$/.test(r);
+                  if (startsWithMid && parsedRows.length > 0) {
+                    parsedRows[parsedRows.length - 1].hasMid = true;
+                  }
+                  r = r.replace(/\\midrule/g, "").trim();
+                  if (!r) {
+                    if (cmRanges.length && parsedRows.length > 0) {
+                      parsedRows[parsedRows.length - 1].cmid = cmRanges;
+                    }
+                    continue;
+                  }
+                  const cols = r.split(/(?<!\\)&/);
+                  let colIdx = 0;
+                  const tds = [];
+                  for (let raw of cols) {
+                    // 被上方 multirow 跨越的列：空佔位跳過，防列錯位
+                    while (colSpans[colIdx] > 0) {
+                      colSpans[colIdx]--;
+                      if (raw.trim() === "") { raw = null; break; }
+                      colIdx++;
+                    }
+                    if (raw === null) { colIdx++; continue; }
+                    let cell = raw.trim();
+                    let colspan = 1, rowspan = 1, align = aligns[colIdx] || "left", valign = "";
+                    const mc = cell.match(/^\\multicolumn\{([^{}]*)\}\{([^{}]*)\}/);
+                    if (mc) {
+                      colspan = parseInt(mc[1]) || 1;
+                      const a = mc[2].replace(/[^lcr]/g, "")[0];
+                      if (a) align = a === "c" ? "center" : a === "r" ? "right" : "left";
+                      const g = readGroup(cell, mc[0].length);
+                      cell = g ? g.content : cell.slice(mc[0].length);
+                    }
+                    const mr = cell.match(/^\\multirow\{([^{}]*)\}\{([^{}]*)\}/);
+                    if (mr) {
+                      rowspan = parseInt(mr[1]) || 1;
+                      const g = readGroup(cell, mr[0].length);
+                      cell = g ? g.content : cell.slice(mr[0].length);
+                      valign = "vertical-align:middle;";
+                      if (rowspan > 1) {
+                        for (let k = 0; k < colspan; k++) colSpans[colIdx + k] = rowspan - 1;
+                      }
+                    }
+                    const attrs = (colspan > 1 ? ` colspan="${colspan}"` : "") +
+                                  (rowspan > 1 ? ` rowspan="${rowspan}"` : "");
+                    tds.push(`<td${attrs} style="text-align:${align};${valign}">${formatInline(cell)}</td>`);
+                    colIdx += colspan;
+                  }
+                  const cmid = cmRanges.length ? cmRanges : null;
+                  parsedRows.push({ tds, hasMid: endsWithMid && !startsWithMid, cmid, colCount: colIdx });
+                }
+                const trHTML = parsedRows.map(row => {
+                  let tr = row.tds.join("");
+                  if (row.cmid) {
+                    // 為 cmidrule 範圍列施加細底邊框（重建該行 td 的 style）
+                    let ci = 0;
+                    tr = row.tds.map(td => {
+                      const spanM = td.match(/colspan="(\d+)"/);
+                      const span = spanM ? parseInt(spanM[1]) : 1;
+                      const inRange = row.cmid.some(([a, b]) => ci + 1 >= a && ci + 1 <= b);
+                      ci += span;
+                      return inRange ? td.replace('style="', 'style="border-bottom:1px solid currentColor;') : td;
+                    }).join("");
+                  }
+                  return `<tr${row.hasMid ? ' class="midrule"' : ""}>${tr}</tr>`;
+                }).join("");
+                return `<table class="booktabs">${trHTML}</table>`;
+              }
+
               // 表格環境 table + tabular
               body = body.replace(/\\begin\{table\}(?:\[[^\]]*\])?([\s\S]*?)\\end\{table\}/g, (_, inner) => {
                 tabCount++;
@@ -534,46 +767,20 @@ enum LatexRenderEngine {
                 if (lbMatch) {
                   refMap[lbMatch[1].trim()] = { num: String(tabCount), id: `tab-${tabCount}` };
                 }
-                const tabMatch = inner.match(/\\begin\{tabular\}\{([^}]*)\}([\s\S]*?)\\end\{tabular\}/);
-                let tableHTML = "";
-                if (tabMatch) {
-                  const aligns = [...tabMatch[1].replace(/[^lcr]/g, "")].map(c =>
-                    c === "c" ? "center" : c === "r" ? "right" : "left"
-                  );
-                  const rawRows = tabMatch[2]
-                    .replace(/\\toprule|\\bottomrule/g, "")
-                    .trim()
-                    .split(/\\\\/);
-                  const parsedRows = [];
-                  for (let r of rawRows) {
-                    r = r.trim();
-                    if (!r) continue;
-                    const startsWithMid = /^\\midrule\b/.test(r);
-                    const endsWithMid = /\\midrule\s*$/.test(r);
-                    if (startsWithMid && parsedRows.length > 0) {
-                      parsedRows[parsedRows.length - 1].hasMid = true;
-                    }
-                    r = r.replace(/\\midrule/g, "").trim();
-                    if (!r) continue;
-                    // 按未轉義 & 分列
-                    const cols = r.split(/(?<!\\)&/);
-                    const tds = cols.map((col, idx) => {
-                      const al = aligns[idx] || "left";
-                      return `<td style="text-align:${al}">${formatInline(col.trim())}</td>`;
-                    }).join("");
-                    parsedRows.push({ tds, hasMid: endsWithMid && !startsWithMid });
-                  }
-                  const trHTML = parsedRows
-                    .map(row => `<tr${row.hasMid ? ' class="midrule"' : ""}>${row.tds}</tr>`)
-                    .join("");
-                  tableHTML = `<table class="booktabs">${trHTML}</table>`;
-                }
+                const tabMatch = inner.match(/\\begin\{tabular\}(?:\[[^\]]*\])?\{([^}]*)\}([\s\S]*?)\\end\{tabular\}/);
+                const tableHTML = tabMatch ? buildTabularHTML(tabMatch) : "";
                 return pushBlock(
                   `<figure class="ltx-table" id="tab-${tabCount}">` +
                   (capText ? `<div class="ltx-caption">表 ${tabCount}：${formatInline(capText)}</div>` : "") +
                   tableHTML + `</figure>`
                 );
               });
+
+              // 獨立 tabular（不包在 table 環境內）：同樣解析，無編號標題
+              body = body.replace(/\\begin\{tabular\}(?:\[[^\]]*\])?\{([^}]*)\}([\s\S]*?)\\end\{tabular\}/g,
+                (match, spec, tblBody) => pushBlock(
+                  `<figure class="ltx-table">${buildTabularHTML([match, spec, tblBody])}</figure>`
+                ));
 
               // 章節與定理按文檔出現順序掃描（保證 1.1 等父子計數器精確）
               const thmEnvNames = Array.from(new Set([
@@ -593,6 +800,7 @@ enum LatexRenderEngine {
                   secCount++; subsecCount = 0; thmCount = 0;
                   const secId = `sec-${secCount}`;
                   if (secLabel) refMap[secLabel.trim()] = { num: String(secCount), id: secId };
+                  tocEntries.push({ level: 1, num: String(secCount), id: secId, title: secTitle });
                   return pushBlock(`<h2 class="ltx-sec" id="${secId}">${secCount}&emsp;${formatInline(secTitle)}</h2>`);
                 }
                 if (secType === "subsection") {
@@ -603,6 +811,7 @@ enum LatexRenderEngine {
                   const subNum = `${secCount}.${subsecCount}`;
                   const subId = `sec-${secCount}-${subsecCount}`;
                   if (secLabel) refMap[secLabel.trim()] = { num: subNum, id: subId };
+                  tocEntries.push({ level: 2, num: subNum, id: subId, title: secTitle });
                   return pushBlock(`<h3 class="ltx-subsec" id="${subId}">${subNum}&emsp;${formatInline(secTitle)}</h3>`);
                 }
                 if (envName === "proof") {
@@ -652,6 +861,16 @@ enum LatexRenderEngine {
                 }
                 bibHTML += `</div>`;
                 return pushBlock(bibHTML);
+              });
+
+              // \tableofcontents：全部章節掃描完成後生成可點擊目錄（無章節則靜默移除）
+              body = body.replace(/\\tableofcontents(?![a-zA-Z])/g, () => {
+                if (tocEntries.length === 0) return "";
+                const items = tocEntries.map(e =>
+                  `<div class="ltx-toc-item ltx-toc-l${e.level}">` +
+                  `<a class="ltx-ref" href="#${e.id}">${e.num}&emsp;${formatInline(e.title)}</a></div>`
+                ).join("");
+                return pushBlock(`<div class="ltx-toc"><div class="ltx-toc-title">目錄 / Contents</div>${items}</div>`);
               });
 
               // 6. 普通段落組裝

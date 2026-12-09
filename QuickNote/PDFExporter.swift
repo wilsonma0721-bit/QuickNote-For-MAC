@@ -237,6 +237,16 @@ final class PDFExporter: NSObject, WKNavigationDelegate, WKScriptMessageHandler 
                   .ltx-bib { margin-top: 1.6em; }
                   .ltx-bibitem { margin-bottom: 0.4em; padding-left: 2.2em; text-indent: -2.2em; }
                   a.ltx-ref { color: #0969da; text-decoration: none; }
+          /* 目錄 / 清單標題 / 算法塊（白底學術樣式，與預覽結構一致） */
+          .ltx-toc { margin: 1em 0 1.6em; padding: 0.7em 1em; background: #f8f9fb; border: 1px solid #e2e6ea; border-radius: 4px; break-inside: avoid; }
+          .ltx-toc-title { font-weight: 700; margin-bottom: 0.45em; }
+          .ltx-toc-item { line-height: 1.75; }
+          .ltx-toc-l2 { padding-left: 1.8em; font-size: 0.95em; }
+          .ltx-listing-caption { font-size: 0.92em; font-weight: 600; color: #444; margin: 0.8em 0 0.3em; }
+          .ltx-algorithm { margin: 1.2em 0; padding: 0.7em 1em; border-top: 2px solid #1f2328; border-bottom: 2px solid #1f2328; break-inside: avoid; }
+          .ltx-algorithmic { font-size: 0.96em; }
+          .ltx-alg-line { line-height: 1.75; }
+          .ltx-alg-no { display: inline-block; min-width: 2em; color: #888; font-size: 0.85em; }
                 </style>
                 </head>
                 <body>

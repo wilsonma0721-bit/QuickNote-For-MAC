@@ -50,9 +50,14 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
     func render(text: String) {
         ensureWebView()
         let b64 = Data(text.utf8).base64EncodedString()
-        // base64 字元集安全（A–Z a–z 0–9 + / =），直接嵌入 JS 字串無截斷風險
-        webView?.evaluateJavaScript("window.renderLatexNote('\(b64)', \(isDarkAppearance))",
-                                    completionHandler: nil)
+        // 首屏競態防護：HTML 尚未載入完成時 JS 函式不存在，evaluateJavaScript 會
+        // 靜默失敗 → 必須存 pending，待 didFinish 統一觸發（冷啟動首次預覽不卡占位）
+        if pageLoaded {
+            webView?.evaluateJavaScript("window.renderLatexNote('\(b64)', \(isDarkAppearance))",
+                                        completionHandler: nil)
+        } else {
+            pendingBase64 = b64   // 只保留最新一份
+        }
     }
 
     /// 目前垂直捲動比例（0.0–1.0；不可捲動時 0）
@@ -167,6 +172,7 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
                   }
                   /* 深淺色自適應：一律 CSS 變量 / currentColor / rgba，絕不寫死白底黑字 */
                   body {
+                    color-scheme: light;
                     --qn-fg: #1f2328;
                     --qn-muted: rgba(60, 60, 67, 0.62);
                     --qn-faint: rgba(60, 60, 67, 0.4);
@@ -177,6 +183,7 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
                     color: var(--qn-fg);
                   }
                   body.dark {
+                    color-scheme: dark;
                     --qn-fg: #eceff4;
                     --qn-muted: rgba(235, 235, 245, 0.62);
                     --qn-faint: rgba(235, 235, 245, 0.4);
@@ -244,6 +251,38 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
                   .ltx-bib { margin-top: 1.4em; }
                   .ltx-bibitem { margin-bottom: 0.35em; padding-left: 2.2em; text-indent: -2.2em; }
                   a.ltx-ref { color: var(--qn-link); text-decoration: none; }
+                  /* 目錄 / 清單標題 / 算法塊（毛玻璃深淺自適應） */
+                  .ltx-toc { margin: 0.8em 0 1.2em; padding: 0.6em 0.9em; background: var(--qn-block-bg); border-radius: 6px; }
+                  .ltx-toc-title { font-weight: 700; margin-bottom: 0.4em; }
+                  .ltx-toc-item { line-height: 1.7; }
+                  .ltx-toc-l2 { padding-left: 1.6em; font-size: 0.94em; }
+                  .ltx-listing-caption { font-size: 0.9em; font-weight: 600; color: var(--qn-muted); margin: 0.7em 0 0.25em; }
+                  .ltx-algorithm { margin: 1em 0; padding: 0.6em 0.9em; background: var(--qn-block-bg); border-radius: 6px; border-top: 2px solid currentColor; border-bottom: 2px solid currentColor; }
+                  .ltx-algorithmic { font-size: 0.95em; }
+                  .ltx-alg-line { line-height: 1.7; }
+                  .ltx-alg-no { display: inline-block; min-width: 1.8em; color: var(--qn-faint); font-size: 0.85em; }
+                  /* ── 自定義滾動條：接管 WebKit 渲染，绕开透明 WKWebView +
+                     nonactivatingPanel 下原生 NSScrollerImp 叠加滾動條卡死缺陷 ── */
+                  ::-webkit-scrollbar { width: 6px; height: 6px; }
+                  ::-webkit-scrollbar-track { background: transparent; }
+                  ::-webkit-scrollbar-corner { background: transparent; }
+                  ::-webkit-scrollbar-thumb { background-color: transparent; border-radius: 999px; }
+                  .sb-active::-webkit-scrollbar-thumb { background-color: rgba(0,0,0,0.28); }
+                  .sb-active::-webkit-scrollbar-thumb:hover { background-color: rgba(0,0,0,0.48); }
+                  body.dark .sb-active::-webkit-scrollbar-thumb { background-color: rgba(255,255,255,0.28); }
+                  body.dark .sb-active::-webkit-scrollbar-thumb:hover { background-color: rgba(255,255,255,0.48); }
+                  /* 根滾動區域（html/body）的 sb-active 掛在 documentElement 上 */
+                  html.sb-active::-webkit-scrollbar-thumb { background-color: rgba(0,0,0,0.28); }
+                  html.sb-active body.dark::-webkit-scrollbar-thumb { background-color: rgba(255,255,255,0.28); }
+                  body.dark ::-webkit-scrollbar-thumb { background-color: transparent; }
+                  html.sb-active.dark-scroll::-webkit-scrollbar-thumb { background-color: rgba(255,255,255,0.28); }
+                  /* 橫向滾動容器底部留白：滾動條不遮矩陣底括號 / 三線表底線 */
+                  .katex-display { padding-bottom: 8px; }
+                  figure.ltx-table { padding-bottom: 8px; }
+                  pre { padding-bottom: 8px; }
+                  /* 公式編號防重疊：內層左右留白 */
+                  .katex-display > .katex { padding: 0 6px; }
+                  .katex-display .katex-html { padding-right: 4px; }
                 </style>
                 </head>
                 <body class="__THEME__">
@@ -254,6 +293,55 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
         let host = ##"""
                 const bridge = window.webkit.messageHandlers.latexBridge;
                 const content = document.getElementById("content");
+
+                // ── 滾動條顯示狀態機：靜止全透明；滾動/按壓即時顯示；
+                //    鬆手（含視窗外鬆手）700ms 後強制全隱藏，絕不深色常駐 ──
+                let sbPointerDown = false;
+                let sbHideTimer = null;
+                function sbShow(el) {
+                  const target = (el === window || el === document || el === document.documentElement || el === document.body)
+                    ? document.documentElement : el;
+                  if (target && target.classList) {
+                    target.classList.add("sb-active");
+                    if (target === document.documentElement) {
+                      target.classList.toggle("dark-scroll", document.body.classList.contains("dark"));
+                    }
+                  }
+                  if (sbHideTimer) { clearTimeout(sbHideTimer); sbHideTimer = null; }
+                  if (!sbPointerDown) sbArmHide();
+                }
+                function sbArmHide() {
+                  if (sbHideTimer) clearTimeout(sbHideTimer);
+                  sbHideTimer = setTimeout(() => {
+                    document.querySelectorAll(".sb-active").forEach(e => e.classList.remove("sb-active"));
+                    document.documentElement.classList.remove("sb-active", "dark-scroll");
+                    sbHideTimer = null;
+                  }, 700);
+                }
+                window.addEventListener("scroll", (e) => {
+                  sbShow(e.target);
+                }, { capture: true, passive: true });
+                window.addEventListener("pointerdown", (e) => {
+                  sbPointerDown = true;
+                  // 找到指針所在的可橫向滾動祖先（含根）
+                  let el = e.target;
+                  while (el && el !== document.body) {
+                    if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) {
+                      sbShow(el); break;
+                    }
+                    el = el.parentElement;
+                  }
+                  sbShow(document.documentElement);
+                }, { capture: true, passive: true });
+                window.addEventListener("mousedown", () => { sbPointerDown = true; }, { capture: true, passive: true });
+                function sbRelease() {
+                  sbPointerDown = false;
+                  sbArmHide();   // 700ms 後強制移除所有 .sb-active（滑鼠在視窗外鬆開也必隱藏）
+                }
+                window.addEventListener("pointerup", sbRelease, { capture: true, passive: true });
+                window.addEventListener("mouseup", sbRelease, { capture: true, passive: true });
+                window.addEventListener("blur", sbRelease);
+                document.addEventListener("mouseleave", sbRelease);
 
                 // ── 宿主狀態：只保留最新 pending；引擎就緒前絕不出半成品 ──
                 let engineReady = false;
