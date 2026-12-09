@@ -421,7 +421,6 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
                 function doRender(b64, dark) {
                   window.__setTheme(dark);
                   const raw = decodeUTF8Base64(b64);
-                  const isFullLatex = /\\documentclass\b|\\begin\{document\}/.test(raw);
                   // 真離線（全部 CDN 失敗）才走 Unicode 降級；PDF 宿主不受影響
                   const fallback = katexReady ? null : emitUnicode;
                   let html;

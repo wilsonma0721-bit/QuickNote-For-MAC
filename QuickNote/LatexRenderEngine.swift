@@ -223,6 +223,139 @@ enum LatexRenderEngine {
               return rows;
             }
 
+            // 代碼塊感知的完整 LaTeX 文檔檢測（PDF / 預覽 / 編譯器同源）
+            function isFullLatexDocument(raw) {
+              let fenceChar = null;
+              let fenceLen = 0;
+              let inVerbatim = null;
+              const lines = raw.split(/\r?\n/);
+
+              for (let idx = 0; idx < lines.length; idx++) {
+                const line = lines[idx];
+
+                if (inVerbatim) {
+                  if (line.includes("\\end{" + inVerbatim + "}")) {
+                    inVerbatim = null;
+                  }
+                  continue;
+                }
+
+                if (!fenceChar) {
+                  const mOpen = line.match(/^[ \t]*(`{3,}|~{3,})(.*)$/);
+                  if (mOpen) {
+                    const marks = mOpen[1];
+                    const info = mOpen[2];
+                    // 反引號圍欄同行資訊串不可再含反引號（排除單行行內代碼）
+                    if (marks[0] === "~" || !info.includes("`")) {
+                      fenceChar = marks[0];
+                      fenceLen = marks.length;
+                      continue;
+                    }
+                  }
+                  const mVerb = line.match(/\\begin\{(verbatim|lstlisting)\}/);
+                  if (mVerb && !line.includes("\\end{" + mVerb[1] + "}")) {
+                    inVerbatim = mVerb[1];
+                    continue;
+                  }
+                } else {
+                  const mClose = line.match(/^[ \t]*(`{3,}|~{3,})[ \t]*$/);
+                  if (mClose && mClose[1][0] === fenceChar && mClose[1].length >= fenceLen) {
+                    fenceChar = null;
+                    fenceLen = 0;
+                  }
+                  continue;
+                }
+
+                // 僅在代碼圍欄外、行首（相容 UTF-8 BOM 與空白）識別真正文檔級標記
+                if (/^[\s\uFEFF]*\\(?:documentclass(?=\s*(?:[\[\{%]|$))|begin\{document\})/.test(line)) {
+                  return true;
+                }
+              }
+              return false;
+            }
+
+            // 第一階段預保護：先剝離 Markdown 圍欄代碼塊與行內代碼，
+            // 防止內部源碼被 \verb / \newcommand / $ 誤傷。
+            function protectMarkdownCode(src, pushMdCode) {
+              const n = src.length;
+              let out = "";
+              let i = 0;
+
+              while (i < n) {
+                // 1. 行首圍欄代碼塊（支援三反引號、四反引號及以上、波浪號圍欄）
+                if (i === 0 || src[i - 1] === "\n") {
+                  let lineEnd = src.indexOf("\n", i);
+                  if (lineEnd === -1) lineEnd = n;
+                  const lineStr = src.slice(i, lineEnd).replace(/\r$/, "");
+                  const mFence = lineStr.match(/^([ \t]*)(`{3,}|~{3,})(.*)$/);
+                  if (mFence) {
+                    const marks = mFence[2];
+                    const info = mFence[3];
+                    if (marks[0] === "~" || !info.includes("`")) {
+                      const ch = marks[0] === "`" ? "`" : "~";
+                      const closeRe = new RegExp(
+                        "\\r?\\n[ \\t]*" + ch + "{" + marks.length + ",}[ \\t]*(?=\\r?\\n|$)",
+                        "g"
+                      );
+                      closeRe.lastIndex = lineEnd;
+                      const mClose = closeRe.exec(src);
+                      const sliceEnd = mClose ? mClose.index + mClose[0].length : n;
+                      out += pushMdCode(src.slice(i, sliceEnd));
+                      i = sliceEnd;
+                      continue;
+                    }
+                  }
+                }
+
+                // 2. 行內代碼（含單反引號與多反引號包裹，遇空行中止）
+                if (src[i] === "`") {
+                  let ticks = 0;
+                  while (i + ticks < n && src[i + ticks] === "`") ticks++;
+                  let j = i + ticks;
+                  let found = -1;
+                  while (j < n) {
+                    if (
+                      src[j] === "\n" &&
+                      (src[j + 1] === "\n" || (src[j + 1] === "\r" && src[j + 2] === "\n"))
+                    ) {
+                      break;
+                    }
+                    if (src[j] === "`") {
+                      let run = 0;
+                      while (j + run < n && src[j + run] === "`") run++;
+                      if (run === ticks) {
+                        found = j;
+                        break;
+                      }
+                      j += run;
+                      continue;
+                    }
+                    j++;
+                  }
+                  if (found !== -1) {
+                    out += pushMdCode(src.slice(i, found + ticks));
+                    i = found + ticks;
+                    continue;
+                  } else {
+                    out += "`".repeat(ticks);
+                    i += ticks;
+                    continue;
+                  }
+                }
+
+                // 3. 轉義反引號 \` 原樣放行
+                if (src[i] === "\\" && i + 1 < n && src[i + 1] === "`") {
+                  out += src.slice(i, i + 2);
+                  i += 2;
+                  continue;
+                }
+
+                out += src[i];
+                i++;
+              }
+              return out;
+            }
+
             // 完整 LaTeX 文檔編譯器（當檢測到 \documentclass 或 \begin{document} 時調用）
             function compileFullLatexDocument(rawTex, hasKatex, mathFallback = null) {
               const verbatimStore = [];
@@ -954,26 +1087,39 @@ enum LatexRenderEngine {
             }
 
             function renderMarkdownAndLatex(raw, hasKatex, mathFallback = null) {
-              // 1. 檢測到完整 LaTeX 文檔標記 -> 直接走完整 LaTeX 編譯器（繞開 marked 破壞）
-              if (/\\documentclass\b|\\begin\{document\}/.test(raw)) {
+              // 1. 代碼塊感知檢測：僅真正的完整 LaTeX 文檔才走全文 LaTeX 編譯器
+              if (isFullLatexDocument(raw)) {
                 return compileFullLatexDocument(raw, hasKatex, mathFallback);
               }
-              // 離線（KaTeX 缺席）但有 Unicode 降級回呼時，五處數學掃描入口照常啟用
               const canMath = hasKatex || !!mathFallback;
 
-              // 2. 日常 Markdown + LaTeX 混合模式：先保護 verbatim，再提取 \newcommand 宏並在 pushMath 中傳入 macros
-              const codeStore = [];
+              // 生成與當前文本零碰撞的唯一佔位前綴（防止自指源碼或日誌串位）
+              let uid = "ZXQ";
+              while (raw.includes(uid)) uid += "Q";
+
+              const mdCodeStore = [];
+              const verbStore = [];
               const mathStore = [];
-              function pushCode(segment) {
-                const id = "ZXQCODE" + codeStore.length + "ZXQ";
-                codeStore.push(segment);
+
+              function pushMdCode(segment) {
+                const id = uid + "MDCODE" + mdCodeStore.length + uid;
+                mdCodeStore.push(segment);
                 return id;
               }
-              let protectedRaw = raw.replace(/\\begin\{(verbatim|lstlisting)\}([\s\S]*?)\\end\{\1\}/g, (_, _env, code) => {
-                return "\n\n" + pushCode(`<pre><code>${escapeHTML(code.replace(/^\n+|\n+$/g, ""))}</code></pre>`) + "\n\n";
+              function pushVerb(htmlSegment) {
+                const id = uid + "VERB" + verbStore.length + uid;
+                verbStore.push(htmlSegment);
+                return id;
+              }
+
+              // 2. 先保護 Markdown 代碼圍欄與行內代碼，再對外部正文處理 verbatim / \verb / \newcommand
+              let protectedRaw = protectMarkdownCode(raw, pushMdCode);
+
+              protectedRaw = protectedRaw.replace(/\\begin\{(verbatim|lstlisting)\}([\s\S]*?)\\end\{\1\}/g, (_, _env, code) => {
+                return "\n\n" + pushVerb(`<pre><code>${escapeHTML(code.replace(/^\n+|\n+$/g, ""))}</code></pre>`) + "\n\n";
               });
               protectedRaw = protectedRaw.replace(/\\verb([^a-zA-Z0-9\s])([\s\S]*?)\1/g, (_, _delim, code) => {
-                return pushCode(`<code>${escapeHTML(code)}</code>`);
+                return pushVerb(`<code>${escapeHTML(code)}</code>`);
               });
 
               const { cleaned: mdSource, macros } = extractMacros(protectedRaw);
@@ -985,8 +1131,7 @@ enum LatexRenderEngine {
               function pushMath(tex, displayMode, stripQuote) {
                 if (!hasKatex) {
                   if (!mathFallback) return tex;
-                  // 降級 HTML 同樣存入 mathStore 走佔位符還原，防 marked / escapeHTML 轉義破壞
-                  const fid = "ZXQMATH" + mathStore.length + "ZXQ";
+                  const fid = uid + "MATH" + mathStore.length + uid;
                   mathStore.push(mathFallback(tex, displayMode));
                   return fid;
                 }
@@ -1005,67 +1150,13 @@ enum LatexRenderEngine {
                   strict: false,
                   trust: true
                 });
-                const id = "ZXQMATH" + mathStore.length + "ZXQ";
+                const id = uid + "MATH" + mathStore.length + uid;
                 mathStore.push(html);
                 return id;
               }
 
               while (i < n) {
-                // 1. 波浪號程式碼區塊 ~~~ ... ~~~
-                if ((i === 0 || raw[i - 1] === "\n") && /^\s{0,3}~~~/.test(raw.slice(i, i + 10))) {
-                  const fenceMatch = raw.slice(i).match(/^(\s{0,3})(~{3,})/);
-                  if (fenceMatch) {
-                    const fence = fenceMatch[2];
-                    const searchStart = raw.indexOf("\n", i);
-                    let endIdx = -1;
-                    if (searchStart !== -1) {
-                      const closeRe = new RegExp("\\n\\s{0,3}" + fence + "+\\s*(?=\\n|$)");
-                      const m = closeRe.exec(raw.slice(searchStart));
-                      if (m) endIdx = searchStart + m.index + m[0].length;
-                    }
-                    const sliceEnd = endIdx === -1 ? n : endIdx;
-                    out += pushCode(raw.slice(i, sliceEnd));
-                    i = sliceEnd;
-                    continue;
-                  }
-                }
-
-                // 2. 反引號程式碼區塊 ```...``` 與行內程式碼 `...`
-                if (raw[i] === "`") {
-                  let ticks = 0;
-                  while (i + ticks < n && raw[i + ticks] === "`") ticks++;
-                  if (ticks >= 3) {
-                    const fence = "`".repeat(ticks);
-                    const closeIdx = raw.indexOf(fence, i + ticks);
-                    const sliceEnd = closeIdx === -1 ? n : closeIdx + ticks;
-                    out += pushCode(raw.slice(i, sliceEnd));
-                    i = sliceEnd;
-                    continue;
-                  } else {
-                    const target = "`".repeat(ticks);
-                    let j = i + ticks;
-                    let found = -1;
-                    while (j < n) {
-                      if (raw[j] === "\n" && raw[j + 1] === "\n") break;
-                      if (raw.startsWith(target, j) && raw[j + ticks] !== "`") {
-                        found = j;
-                        break;
-                      }
-                      j++;
-                    }
-                    if (found !== -1) {
-                      out += pushCode(raw.slice(i, found + ticks));
-                      i = found + ticks;
-                      continue;
-                    } else {
-                      out += target;
-                      i += ticks;
-                      continue;
-                    }
-                  }
-                }
-
-                // 3. 反斜線開頭：檢查 \[...\], \(...\), \begin{...}, 或轉義字元 \\ / \$ / \`
+                // 1. 反斜線開頭：檢查 \[...\], \(...\), \begin{...}, 或轉義字符
                 if (raw[i] === "\\" && i + 1 < n) {
                   const nextChar = raw[i + 1];
 
@@ -1075,7 +1166,6 @@ enum LatexRenderEngine {
                     continue;
                   }
 
-                  // \[ ... \] 區塊公式
                   if (canMath && nextChar === "[") {
                     const closeIdx = raw.indexOf("\\]", i + 2);
                     if (closeIdx !== -1) {
@@ -1085,7 +1175,6 @@ enum LatexRenderEngine {
                     }
                   }
 
-                  // \( ... \) 行內公式
                   if (canMath && nextChar === "(") {
                     const closeIdx = raw.indexOf("\\)", i + 2);
                     if (closeIdx !== -1) {
@@ -1095,7 +1184,6 @@ enum LatexRenderEngine {
                     }
                   }
 
-                  // \begin{env} ... \end{env} 獨立數學環境
                   if (canMath && raw.startsWith("\\begin{", i)) {
                     const braceEnd = raw.indexOf("}", i + 7);
                     if (braceEnd !== -1 && braceEnd - (i + 7) <= 24) {
@@ -1132,7 +1220,7 @@ enum LatexRenderEngine {
                   }
                 }
 
-                // 4. $$ ... $$ 區塊公式（支援單行與跨行）
+                // 2. $$ ... $$ 區塊公式
                 if (canMath && raw[i] === "$" && raw[i + 1] === "$") {
                   let j = i + 2;
                   let closeIdx = -1;
@@ -1148,7 +1236,7 @@ enum LatexRenderEngine {
                   }
                 }
 
-                // 5. $ ... $ 行內公式（同段單行、支援內部空白與花括號、排除貨幣誤判）
+                // 3. $ ... $ 行內公式（排除貨幣誤判）
                 if (canMath && raw[i] === "$" && raw[i + 1] !== "$") {
                   let j = i + 1;
                   let braceDepth = 0;
@@ -1187,16 +1275,20 @@ enum LatexRenderEngine {
                 i++;
               }
 
-              // 還原程式碼區塊 -> 執行 Markdown 解析 -> 嵌入渲染好的 KaTeX HTML
+              // 3. 還原 Markdown 代碼 -> 執行 Markdown 解析 -> 嵌入 Verbatim 與 KaTeX HTML
+              const mdCodeRe = new RegExp(uid + "MDCODE(\\d+)" + uid, "g");
+              const verbRe = new RegExp(uid + "VERB(\\d+)" + uid, "g");
+              const mathRe = new RegExp(uid + "MATH(\\d+)" + uid, "g");
+
+              out = out.replace(mdCodeRe, (_, idx) => mdCodeStore[Number(idx)]);
               let html;
               if (typeof marked !== "undefined") {
-                out = out.replace(/ZXQCODE(\d+)ZXQ/g, (_, idx) => codeStore[Number(idx)]);
                 html = marked.parse(out, { gfm: true, breaks: true });
               } else {
-                html = '<div class="plain-note">' + escapeHTML(out) + '</div>';
-                html = html.replace(/ZXQCODE(\d+)ZXQ/g, (_, idx) => codeStore[Number(idx)]);
+                html = '<div class="plain-note">' + escapeHTML(out) + "</div>";
               }
-              html = html.replace(/ZXQMATH(\d+)ZXQ/g, (_, idx) => mathStore[Number(idx)]);
+              html = html.replace(verbRe, (_, idx) => verbStore[Number(idx)]);
+              html = html.replace(mathRe, (_, idx) => mathStore[Number(idx)]);
               return html;
             }
     """##

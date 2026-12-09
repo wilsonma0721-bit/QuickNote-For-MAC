@@ -294,7 +294,7 @@ final class PDFExporter: NSObject, WKNavigationDelegate, WKScriptMessageHandler 
 
         (async function() {
                   try {
-                    const isFullLatex = /\\documentclass\b|\\begin\{document\}/.test(RAW_MD);
+                    const isFullLatex = isFullLatexDocument(RAW_MD);
                     const [markedOK, katexOK, cssOK] = await Promise.all([
                       isFullLatex
                         ? Promise.resolve(true)
