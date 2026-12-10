@@ -563,10 +563,13 @@ final class NoteContentView: NSView {
         bar.onClose = { [weak self] in self?.closeFind() }
         addSubview(bar)
         NSLayoutConstraint.activate([
-            bar.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            // 查找條置於 40pt 標題列中央（24pt 高，上下各 8pt），
+            // 右緣退 14pt、上緣退 8pt，完全避開 EdgeResizeContainerView 頂邊 8pt
+            // 與右上角 14×14pt 縮放攔截熱區，避免 ^ / v / × 首擊被縮放容器截走。
+            bar.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
             bar.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 60),
-            bar.heightAnchor.constraint(equalToConstant: 28),
+            bar.heightAnchor.constraint(equalToConstant: 24),
             bar.widthAnchor.constraint(lessThanOrEqualToConstant: 260),
         ])
         findBar = bar

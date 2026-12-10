@@ -37,13 +37,19 @@ final class FindBarView: NSVisualEffectView, NSTextFieldDelegate {
         field.focusRingType = .none
         field.isBordered = false
         field.drawsBackground = false
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byClipping
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
         field.translatesAutoresizingMaskIntoConstraints = false
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         countLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
         countLabel.textColor = .secondaryLabelColor
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         countLabel.setContentHuggingPriority(.required, for: .horizontal)
+        countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let up = makeButton(symbol: "chevron.up", tip: "上一個（⇧↩）",
                             action: #selector(prevPressed))
@@ -54,8 +60,10 @@ final class FindBarView: NSVisualEffectView, NSTextFieldDelegate {
 
         let stack = NSStackView(views: [field, countLabel, up, down, close])
         stack.orientation = .horizontal
+        stack.alignment = .centerY
         stack.spacing = 4
-        stack.edgeInsets = NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 6)
+        // 24pt 查找條：上下各 1pt、左 8pt、右 4pt，按鈕固定 20×22 仍完整可點。
+        stack.edgeInsets = NSEdgeInsets(top: 1, left: 8, bottom: 1, right: 4)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -71,6 +79,9 @@ final class FindBarView: NSVisualEffectView, NSTextFieldDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 非激活懸浮面板中首擊也先命中查找條本身，不被窗口激活流程吞掉
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     /// 掛載進視窗取得正確 effectiveAppearance 時立即重解析邊框色（防深色下首開偏亮）
     override func viewDidMoveToWindow() {
@@ -90,14 +101,15 @@ final class FindBarView: NSVisualEffectView, NSTextFieldDelegate {
     }
 
     private func makeButton(symbol: String, tip: String, action: Selector) -> NSButton {
-        let b = NSButton(title: "", target: self, action: action)
+        let b = FindBarButton(title: "", target: self, action: action)
         b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
         b.imagePosition = .imageOnly
         b.isBordered = false
         b.contentTintColor = .secondaryLabelColor
         b.toolTip = tip
         b.translatesAutoresizingMaskIntoConstraints = false
-        b.widthAnchor.constraint(equalToConstant: 18).isActive = true
+        b.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        b.heightAnchor.constraint(equalToConstant: 22).isActive = true
         return b
     }
 
@@ -147,4 +159,10 @@ final class FindBarView: NSVisualEffectView, NSTextFieldDelegate {
     @objc private func prevPressed() { onPrevious?() }
     @objc private func nextPressed() { onNext?() }
     @objc private func closePressed() { onClose?() }
+}
+
+/// 無邊框 SF Symbol 按鈕：nonactivatingPanel 未聚焦時首擊即響應，
+/// 22pt 固定高度保證圖示外的上下邊緣仍可點擊。
+private final class FindBarButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
