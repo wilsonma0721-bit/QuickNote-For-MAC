@@ -88,8 +88,8 @@ final class AppUpdater: NSObject {
         guard !isChecking else { return }
         guard Config.isConfigured, let api = Config.apiURL else {
             if manual {
-                showAlert(title: "尚未設定更新來源",
-                          message: "AppUpdater.Config 中的 OWNER / REPO 仍是佔位符，請先填入 GitHub 倉庫。",
+                showAlert(title: L10n.updaterNotConfiguredTitle,
+                          message: L10n.updaterNotConfiguredMessage,
                           style: .informational)
             }
             return
@@ -104,7 +104,7 @@ final class AppUpdater: NSObject {
                 self.isChecking = false
                 if let error {
                     if manual {
-                        self.showAlert(title: "檢查更新失敗",
+                        self.showAlert(title: L10n.updaterCheckFailedTitle,
                                        message: error.localizedDescription, style: .warning)
                     }
                     return
@@ -113,8 +113,8 @@ final class AppUpdater: NSObject {
                       let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                       let tag = json["tag_name"] as? String else {
                     if manual {
-                        self.showAlert(title: "檢查更新失敗",
-                                       message: "GitHub 回應格式無法解析（倉庫可能尚無 Release）。",
+                        self.showAlert(title: L10n.updaterCheckFailedTitle,
+                                       message: L10n.updaterParseFailedMessage,
                                        style: .warning)
                     }
                     return
@@ -130,8 +130,9 @@ final class AppUpdater: NSObject {
 
                 guard Self.isNewer(version, than: Self.currentVersion) else {
                     if manual {
-                        self.showAlert(title: "已是最新版本",
-                                       message: "目前版本 \(Self.currentVersion)，GitHub 最新為 \(version)。",
+                        self.showAlert(title: L10n.updaterAlreadyLatestTitle,
+                                       message: L10n.updaterAlreadyLatestMessage(current: Self.currentVersion,
+                                                                                remote: version),
                                        style: .informational)
                     }
                     return
@@ -147,10 +148,10 @@ final class AppUpdater: NSObject {
                 }
                 guard let zipURL else {
                     if manual {
-                        self.showAlert(title: "發現新版本 \(version)",
-                                       message: "該 Release 沒有 .zip 附件，請到發布頁下載。",
+                        self.showAlert(title: L10n.updaterNoZipTitle(version),
+                                       message: L10n.updaterNoZipMessage,
                                        style: .informational,
-                                       extraButton: "打開發布頁",
+                                       extraButton: L10n.updaterOpenReleasePage,
                                        onExtra: { self.openReleasesPage() })
                     }
                     return
@@ -175,17 +176,17 @@ final class AppUpdater: NSObject {
 
     private func promptUpdate(_ release: ReleaseInfo, manual: Bool) {
         let alert = NSAlert()
-        alert.messageText = "發現新版本 \(release.version)"
-        var info = "目前版本：\(Self.currentVersion)\n"
+        alert.messageText = L10n.updaterNewVersionTitle(release.version)
+        var info = L10n.updaterCurrentVersion(Self.currentVersion)
         let trimmedNotes = release.notes.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedNotes.isEmpty {
-            info += "\n更新內容：\n" + String(trimmedNotes.prefix(1200))
+            info += L10n.updaterReleaseNotes + String(trimmedNotes.prefix(1200))
         }
         alert.informativeText = info
         alert.alertStyle = .informational
-        alert.addButton(withTitle: "立即更新")
-        alert.addButton(withTitle: "稍後")
-        if !manual { alert.addButton(withTitle: "跳過此版本") }
+        alert.addButton(withTitle: L10n.updaterUpdateNow)
+        alert.addButton(withTitle: L10n.updaterLater)
+        if !manual { alert.addButton(withTitle: L10n.updaterSkipVersion) }
         NSApp.activate(ignoringOtherApps: true)
         let resp = alert.runModal()
         switch resp {
@@ -213,10 +214,10 @@ final class AppUpdater: NSObject {
 
     private func beginUpdate(_ release: ReleaseInfo) {
         guard installationIsWritable() else {
-            showAlert(title: "無法自動更新",
-                      message: "App 目前位於唯讀位置或 macOS 隔離暫存路徑（App Translocation）。\n請先把 QuickNote 拖到「應用程式（Applications）」資料夾後再試。",
+            showAlert(title: L10n.updaterCannotUpdateTitle,
+                      message: L10n.updaterCannotUpdateMessage,
                       style: .warning,
-                      extraButton: "打開發布頁",
+                      extraButton: L10n.updaterOpenReleasePage,
                       onExtra: { self.openReleasesPage() })
             return
         }
@@ -224,13 +225,13 @@ final class AppUpdater: NSObject {
 
         // 下載進度：NSAlert 內嵌不確定進度條（輕量、無額外視窗管理）
         let alert = NSAlert()
-        alert.messageText = "正在下載更新 \(release.version)…"
-        alert.informativeText = "下載完成後將自動校驗並替換，App 會短暫重啟。"
+        alert.messageText = L10n.updaterDownloadingTitle(release.version)
+        alert.informativeText = L10n.updaterDownloadingMessage
         let bar = NSProgressIndicator(frame: NSRect(x: 0, y: 0, width: 260, height: 16))
         bar.isIndeterminate = false
         bar.minValue = 0; bar.maxValue = 1; bar.doubleValue = 0
         alert.accessoryView = bar
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: L10n.cancelButton)
         progressAlert = alert
         progressView = bar
 
@@ -262,7 +263,7 @@ final class AppUpdater: NSObject {
             let zip = work.appendingPathComponent("update.zip")
             try FileManager.default.moveItem(at: tempURL, to: zip)
 
-            progressAlert?.messageText = "正在校驗與安裝…"
+            progressAlert?.messageText = L10n.updaterVerifyingTitle
             progressView?.isIndeterminate = true
             progressView?.startAnimation(nil)
 
@@ -276,7 +277,7 @@ final class AppUpdater: NSObject {
             ditto.waitUntilExit()
             guard ditto.terminationStatus == 0 else {
                 throw NSError(domain: "QuickNote.Updater", code: 1,
-                              userInfo: [NSLocalizedDescriptionKey: "解壓縮失敗（ditto 退出碼 \(ditto.terminationStatus)）"])
+                              userInfo: [NSLocalizedDescriptionKey: L10n.updaterUnzipFailed(code: ditto.terminationStatus)])
             }
 
             // 定位解壓出的 .app 並校驗身份與版本
@@ -290,7 +291,7 @@ final class AppUpdater: NSObject {
                   let newVer = bundle.infoDictionary?["CFBundleShortVersionString"] as? String,
                   newVer == release.version else {
                 throw NSError(domain: "QuickNote.Updater", code: 2,
-                              userInfo: [NSLocalizedDescriptionKey: "更新包校驗失敗：Bundle ID 或版本號與預期不符，已中止安裝。"])
+                              userInfo: [NSLocalizedDescriptionKey: L10n.updaterValidationFailed])
             }
 
             // 原子替換當前 bundle（Swift 簽名回傳替換後的最終 URL）
@@ -317,9 +318,9 @@ final class AppUpdater: NSObject {
             progressAlert?.window.orderOut(nil)
             cleanupDownload()
             try? FileManager.default.removeItem(at: work)
-            showAlert(title: "更新失敗", message: error.localizedDescription,
+            showAlert(title: L10n.updaterUpdateFailedTitle, message: error.localizedDescription,
                       style: .warning,
-                      extraButton: "打開發布頁",
+                      extraButton: L10n.updaterOpenReleasePage,
                       onExtra: { self.openReleasesPage() })
         }
     }
@@ -332,7 +333,7 @@ final class AppUpdater: NSObject {
         alert.messageText = title
         alert.informativeText = message
         alert.alertStyle = style
-        alert.addButton(withTitle: "好")
+        alert.addButton(withTitle: L10n.ok)
         if let extraButton { alert.addButton(withTitle: extraButton) }
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertSecondButtonReturn { onExtra?() }
@@ -364,9 +365,9 @@ extension AppUpdater: URLSessionDownloadDelegate {
             NSApp.abortModal()
             progressAlert?.window.orderOut(nil)
             cleanupDownload()
-            showAlert(title: "下載更新失敗", message: error.localizedDescription,
+            showAlert(title: L10n.updaterDownloadFailedTitle, message: error.localizedDescription,
                       style: .warning,
-                      extraButton: "打開發布頁",
+                      extraButton: L10n.updaterOpenReleasePage,
                       onExtra: { self.openReleasesPage() })
         }
     }

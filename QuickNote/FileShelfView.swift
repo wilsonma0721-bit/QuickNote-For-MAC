@@ -32,8 +32,12 @@ final class FileShelfView: NSView {
     }()
     /// 正在原地重命名（ClipView 據此放行文字編輯點擊）
     fileprivate var isRenamingActive: Bool { activeRenameField != nil }
-    private let emptyLabel = NSTextField(labelWithString: "把圖片、PDF 或任何檔案拖進來暫存")
+    private let emptyLabel = NSTextField(labelWithString: "")
     private let store = FileShelfStore.shared
+    private var nameColumn: NSTableColumn?
+    private var sizeColumn: NSTableColumn?
+    private var dateColumn: NSTableColumn?
+    private var languageObserver: NSObjectProtocol?
 
     /// 顯示順序：新進的排最上面
     private var displayItems: [FileShelfStore.Item] = []
@@ -85,6 +89,33 @@ final class FileShelfView: NSView {
         tableView.shelfContainer = self
         reload()
         store.onChange = { [weak self] in self?.reload() }
+        applyLocalization()
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: .quickNoteLanguageDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.applyLocalization()
+        }
+    }
+
+    deinit {
+        if let languageObserver {
+            NotificationCenter.default.removeObserver(languageObserver)
+        }
+    }
+
+    private func applyLocalization() {
+        nameColumn?.title = L10n.shelfColumnName
+        sizeColumn?.title = L10n.shelfColumnSize
+        dateColumn?.title = L10n.shelfColumnModified
+        updateEmptyLabel()
+    }
+
+    private func updateEmptyLabel() {
+        if let kw = filterKeyword, !kw.isEmpty {
+            emptyLabel.stringValue = L10n.shelfNoMatches(keyword: kw)
+        } else {
+            emptyLabel.stringValue = L10n.shelfEmpty
+        }
     }
 
     fileprivate func refreshMarqueeColors() {
@@ -135,16 +166,19 @@ final class FileShelfView: NSView {
         tableView.floatsGroupRows = false
 
         let nameCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
-        nameCol.title = "名稱"
+        nameColumn = nameCol
+        nameCol.title = L10n.shelfColumnName
         nameCol.minWidth = 80
         nameCol.resizingMask = .autoresizingMask
         let sizeCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("size"))
-        sizeCol.title = "大小"
+        sizeColumn = sizeCol
+        sizeCol.title = L10n.shelfColumnSize
         sizeCol.width = 62
         sizeCol.minWidth = 62
         sizeCol.maxWidth = 62
         let dateCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("date"))
-        dateCol.title = "修改時間"
+        dateColumn = dateCol
+        dateCol.title = L10n.shelfColumnModified
         dateCol.width = 104
         dateCol.minWidth = 104
         dateCol.maxWidth = 104
@@ -265,11 +299,7 @@ final class FileShelfView: NSView {
 
         tableView.selectRowIndexes(restored, byExtendingSelection: false)
         emptyLabel.isHidden = !displayItems.isEmpty
-        if let kw = filterKeyword, !kw.isEmpty {
-            emptyLabel.stringValue = "沒有符合「\(kw)」的檔案"
-        } else {
-            emptyLabel.stringValue = "把圖片、PDF 或任何檔案拖進來暫存"
-        }
+        updateEmptyLabel()
 
         if let first = restored.first {
             tableView.scrollRowToVisible(first)
@@ -698,15 +728,15 @@ extension FileShelfView: NSMenuDelegate {
         if !tableView.selectedRowIndexes.contains(row) {
             tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         }
-        let open = menu.addItem(withTitle: "開啟", action: #selector(menuOpen), keyEquivalent: "")
+        let open = menu.addItem(withTitle: L10n.contextOpen, action: #selector(menuOpen), keyEquivalent: "")
         open.target = self
-        let rename = menu.addItem(withTitle: "重新命名", action: #selector(menuRename), keyEquivalent: "")
+        let rename = menu.addItem(withTitle: L10n.contextRename, action: #selector(menuRename), keyEquivalent: "")
         rename.target = self
-        let reveal = menu.addItem(withTitle: "在 Finder 中顯示",
+        let reveal = menu.addItem(withTitle: L10n.contextReveal,
                                   action: #selector(menuReveal), keyEquivalent: "")
         reveal.target = self
         menu.addItem(.separator())
-        let remove = menu.addItem(withTitle: "移到廢紙簍",
+        let remove = menu.addItem(withTitle: L10n.contextTrash,
                                   action: #selector(menuRemove), keyEquivalent: "")
         remove.target = self
     }

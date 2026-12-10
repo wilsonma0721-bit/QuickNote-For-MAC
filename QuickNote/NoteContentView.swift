@@ -35,6 +35,30 @@ final class NoteContentView: NSView {
     private var titleLabel: PassthroughLabel!
     private var titleResetWork: DispatchWorkItem?
     private var isExportingPDF = false
+    private var flashMessage: FlashMessage?
+    private var languageObserver: NSObjectProtocol?
+
+    private var settingsButton: NSButton!
+    private var copyButton: NSButton!
+    private var clearButton: NSButton!
+    private var pasteShelfButton: NSButton!
+    private var clearShelfButton: NSButton!
+
+    private enum FlashMessage {
+        case exportedMD
+        case exportingPDF
+        case exportedPDF
+        case pdfFailed
+
+        var text: String {
+            switch self {
+            case .exportedMD: return L10n.flashExportedMD
+            case .exportingPDF: return L10n.flashExportingPDF
+            case .exportedPDF: return L10n.flashExportedPDF
+            case .pdfFailed: return L10n.flashPDFExportFailed
+            }
+        }
+    }
 
     // 查找（Chrome 式筆記高亮 + Finder 式工作區過濾）
     private var findBar: FindBarView?
@@ -77,6 +101,14 @@ final class NoteContentView: NSView {
         setupShelf()
         setupFindBar()
         registerForDraggedTypes([.fileURL])
+        applyLocalization()
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: .quickNoteLanguageDidChange, object: nil, queue: .main
+        ) { [weak self] _ in self?.applyLocalization() }
+    }
+
+    deinit {
+        if let languageObserver { NotificationCenter.default.removeObserver(languageObserver) }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -138,17 +170,17 @@ final class NoteContentView: NSView {
         alphaSlider.setContentHuggingPriority(.defaultLow, for: .horizontal)
         alphaSlider.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let settingsButton = makeIconButton(
+        settingsButton = makeIconButton(
             symbol: "keyboard",
-            tip: "快捷鍵設定（按快捷鍵顯示 / 隱藏懸浮面板）",
+            tip: L10n.toolbarSettingsTooltip,
             action: #selector(openHotKeySettings))
-        let copyButton = makeIconButton(
+        copyButton = makeIconButton(
             symbol: "doc.on.doc",
-            tip: "一鍵複製全部",
+            tip: L10n.toolbarCopyAllTooltip,
             action: #selector(copyAll))
-        let clearButton = makeIconButton(
+        clearButton = makeIconButton(
             symbol: "trash",
-            tip: "清空（可 Cmd+Z 復原）",
+            tip: L10n.toolbarClearTooltip,
             action: #selector(clearText))
         // 匯出 MD / 匯出 PDF / LaTeX 預覽：頂欄圖示已移除（界面精簡），
         // 功能全數保留，快捷鍵可在「快捷鍵設定」自訂
@@ -244,12 +276,30 @@ final class NoteContentView: NSView {
     /// 快捷鍵設定變更後的提示刷新入口（頂欄已無功能圖示，保留掛點以備擴充）
     func refreshHotKeyTooltips() {}
 
+    @objc private func applyLocalization() {
+        shelfHeader.stringValue = L10n.shelfHeader
+        updateButton(settingsButton, symbol: "keyboard", tip: L10n.toolbarSettingsTooltip)
+        updateButton(copyButton, symbol: "doc.on.doc", tip: L10n.toolbarCopyAllTooltip)
+        updateButton(clearButton, symbol: "trash", tip: L10n.toolbarClearTooltip)
+        updateButton(pasteShelfButton, symbol: "doc.on.clipboard", tip: L10n.shelfPasteTooltip)
+        updateButton(clearShelfButton, symbol: "xmark.bin", tip: L10n.shelfClearTooltip)
+        alphaSlider.refreshTooltip()
+        if let flashMessage { titleLabel.stringValue = flashMessage.text }
+    }
+
+    private func updateButton(_ button: NSButton, symbol: String, tip: String) {
+        button.toolTip = tip
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
+    }
+
     /// 無按鈕時代的輕量反饋：標題短暫變提示字，1.2s 自動還原
-    private func flashTitle(_ text: String, color: NSColor = .secondaryLabelColor) {
+    private func flashTitle(_ message: FlashMessage, color: NSColor = .secondaryLabelColor) {
         titleResetWork?.cancel()
-        titleLabel.stringValue = text
+        flashMessage = message
+        titleLabel.stringValue = message.text
         titleLabel.textColor = color
         let work = DispatchWorkItem { [weak self] in
+            self?.flashMessage = nil
             self?.titleLabel.stringValue = "Quick Note"
             self?.titleLabel.textColor = .secondaryLabelColor
         }
@@ -322,15 +372,15 @@ final class NoteContentView: NSView {
         shelfHeader.translatesAutoresizingMaskIntoConstraints = false
         addSubview(shelfHeader)
 
-        let pasteButton = makeIconButton(
+        pasteShelfButton = makeIconButton(
             symbol: "doc.on.clipboard",
-            tip: "把剪貼板的檔案 / PDF / 圖片收進工作區（Cmd+V 亦可）",
+            tip: L10n.shelfPasteTooltip,
             action: #selector(pasteIntoShelf))
-        let clearShelfButton = makeIconButton(
+        clearShelfButton = makeIconButton(
             symbol: "xmark.bin",
-            tip: "一鍵清空工作區（暫存副本移入廢紙簍，可救回）",
+            tip: L10n.shelfClearTooltip,
             action: #selector(clearShelf))
-        addSubview(pasteButton)
+        addSubview(pasteShelfButton)
         addSubview(clearShelfButton)
 
         shelfView.translatesAutoresizingMaskIntoConstraints = false
@@ -363,8 +413,8 @@ final class NoteContentView: NSView {
             shelfHeader.bottomAnchor.constraint(equalTo: shelfView.topAnchor, constant: -2),
             clearShelfButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             clearShelfButton.centerYAnchor.constraint(equalTo: shelfHeader.centerYAnchor),
-            pasteButton.trailingAnchor.constraint(equalTo: clearShelfButton.leadingAnchor, constant: -8),
-            pasteButton.centerYAnchor.constraint(equalTo: shelfHeader.centerYAnchor),
+            pasteShelfButton.trailingAnchor.constraint(equalTo: clearShelfButton.leadingAnchor, constant: -8),
+            pasteShelfButton.centerYAnchor.constraint(equalTo: shelfHeader.centerYAnchor),
 
             shelfView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             shelfView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
@@ -485,7 +535,7 @@ final class NoteContentView: NSView {
         guard let url = makeExportURL(forText: text, fileExtension: "md") else { return }
         do {
             try text.write(to: url, atomically: true, encoding: .utf8)
-            flashTitle("已匯出 MD ✓", color: .systemGreen)
+            flashTitle(.exportedMD, color: .systemGreen)
         } catch {
             NSSound.beep()   // 寫入失敗只出提示音，不彈視窗
         }
@@ -498,17 +548,17 @@ final class NoteContentView: NSView {
         guard let initialURL = makeExportURL(forText: text, fileExtension: "pdf") else { return }
 
         isExportingPDF = true
-        flashTitle("匯出 PDF…")
+        flashTitle(.exportingPDF)
 
         PDFExporter.export(markdown: text, to: initialURL) { [weak self] result in
             guard let self else { return }
             self.isExportingPDF = false
             switch result {
             case .success:
-                self.flashTitle("已匯出 PDF ✓", color: .systemGreen)
+                self.flashTitle(.exportedPDF, color: .systemGreen)
             case .failure(let error):
                 NSLog("QuickNote: PDF 匯出失敗：\(error.localizedDescription)")
-                self.flashTitle("PDF 匯出失敗", color: .systemRed)
+                self.flashTitle(.pdfFailed, color: .systemRed)
                 NSSound.beep()
             }
         }
@@ -526,12 +576,12 @@ final class NoteContentView: NSView {
         guard !targets.isEmpty else { return }
         let filtered = shelfView.filterKeyword?.isEmpty == false
         let alert = NSAlert()
-        alert.messageText = filtered ? "清空查找結果？" : "清空臨時工作區？"
+        alert.messageText = filtered ? L10n.clearFindResultsTitle : L10n.clearShelfTitle
         alert.informativeText = filtered
-            ? "\(targets.count) 個符合查找的暫存檔案將移入廢紙簍（可救回）；其餘被隱藏的檔案不受影響。"
-            : "\(targets.count) 個暫存檔案將移入廢紙簍（可救回）；你的原始檔案不受影響。"
-        alert.addButton(withTitle: "清空")
-        alert.addButton(withTitle: "取消")
+            ? L10n.clearFilteredMessage(count: targets.count)
+            : L10n.clearShelfMessage(count: targets.count)
+        alert.addButton(withTitle: L10n.clearButton)
+        alert.addButton(withTitle: L10n.cancelButton)
         alert.alertStyle = .warning
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn {
@@ -763,7 +813,7 @@ final class AlphaSlider: NSSlider {
     func refreshTooltip() { toolTip = tooltipText() }
 
     private func tooltipText() -> String {
-        "背景透明度 \(Int((doubleValue * 100).rounded()))%（雙擊恢復預設）"
+        L10n.alphaTooltip(percent: Int((doubleValue * 100).rounded()))
     }
 
     override func mouseDown(with event: NSEvent) {

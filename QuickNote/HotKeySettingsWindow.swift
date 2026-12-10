@@ -22,20 +22,32 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
     /// 全局鍵試註冊（成功才保存；失敗保留舊鍵，由本窗提示）
     var onTryUpdateToggleHotKey: ((HotKeyCombo) -> Bool)?
 
-    private enum RecordingTarget: Equatable {
+    private enum RecordingTarget: Hashable {
         case toggle
         case find
         case exportPDF
         case exportMD
         case toggleLatex
 
-        var displayName: String {
+        var key: String {
             switch self {
-            case .toggle: return "顯示/隱藏"
-            case .find: return "查找"
-            case .exportPDF: return "匯出 PDF"
-            case .exportMD: return "匯出 Markdown"
-            case .toggleLatex: return "LaTeX 公式切換"
+            case .toggle: return "toggle"
+            case .find: return "find"
+            case .exportPDF: return "exportPDF"
+            case .exportMD: return "exportMD"
+            case .toggleLatex: return "toggleLatex"
+            }
+        }
+
+        var displayName: String { L10n.hotKeyTarget(key) }
+
+        var rowTitle: String {
+            switch self {
+            case .toggle: return L10n.hotKeyRowToggle
+            case .find: return L10n.hotKeyRowFind
+            case .exportPDF: return L10n.hotKeyRowExportPDF
+            case .exportMD: return L10n.hotKeyRowExportMD
+            case .toggleLatex: return L10n.hotKeyRowToggleLatex
             }
         }
     }
@@ -52,6 +64,10 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
     private var toggleLatexValueLabel: NSTextField!
     private var toggleLatexChangeButton: NSButton!
     private var statusLabel: NSTextField!
+    private var hintLabel: NSTextField!
+    private var resetButton: NSButton!
+    private var rowLabels: [RecordingTarget: NSTextField] = [:]
+    private var languageObserver: NSObjectProtocol?
 
     private var recordingTarget: RecordingTarget?
     private var keyMonitor: Any?
@@ -61,24 +77,49 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
     func show() {
         if window == nil { buildWindow() }
         refreshLabels()
-        statusLabel.stringValue = "點「變更…」後按下新組合鍵（需含 ⌘ ⌥ ⌃ 至少一個；F1–F12 可單獨使用）"
+        applyLocalization()
         statusLabel.textColor = .secondaryLabelColor
         window?.center()
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    deinit {
+        if let languageObserver {
+            NotificationCenter.default.removeObserver(languageObserver)
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
         stopRecording()
+    }
+
+    /// 語言切換時只改文案；視窗已存在才需要即時刷新。
+    private func applyLocalization() {
+        guard window != nil else { return }
+        window?.title = L10n.hotKeyWindowTitle
+        for (target, label) in rowLabels { label.stringValue = target.rowTitle }
+        hintLabel.stringValue = L10n.hotKeyHint
+        resetButton.title = L10n.hotKeyResetButton
+        if recordingTarget == nil {
+            toggleChangeButton?.title = L10n.hotKeyChange
+            findChangeButton?.title = L10n.hotKeyChange
+            exportPDFChangeButton?.title = L10n.hotKeyChange
+            exportMDChangeButton?.title = L10n.hotKeyChange
+            toggleLatexChangeButton?.title = L10n.hotKeyChange
+            statusLabel.stringValue = L10n.hotKeyStatusDefault
+            statusLabel.textColor = .secondaryLabelColor
+        }
     }
 
     // MARK: - 建構 UI
 
     private func buildWindow() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 400),
+        // 日/韓文案較長：加寬視窗、標籤列與提示列，避免截斷。
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 510, height: 400),
                          styleMask: [.titled, .closable],
                          backing: .buffered, defer: false)
-        w.title = "快捷鍵設定"
+        w.title = L10n.hotKeyWindowTitle
         w.isReleasedWhenClosed = false
         w.delegate = self
         w.level = .floating
@@ -87,48 +128,48 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
 
         toggleValueLabel = makeValueLabel()
         toggleChangeButton = makeChangeButton(action: #selector(startToggleRecording))
-        let toggleRow = makeRow(title: "顯示 / 隱藏面板",
+        let toggleRow = makeRow(target: .toggle,
                                 value: toggleValueLabel, button: toggleChangeButton)
 
         findValueLabel = makeValueLabel()
         findChangeButton = makeChangeButton(action: #selector(startFindRecording))
-        let findRow = makeRow(title: "查找",
+        let findRow = makeRow(target: .find,
                               value: findValueLabel, button: findChangeButton)
 
         exportPDFValueLabel = makeValueLabel()
         exportPDFChangeButton = makeChangeButton(action: #selector(startExportPDFRecording))
-        let exportPDFRow = makeRow(title: "匯出 PDF",
+        let exportPDFRow = makeRow(target: .exportPDF,
                                    value: exportPDFValueLabel, button: exportPDFChangeButton)
 
         exportMDValueLabel = makeValueLabel()
         exportMDChangeButton = makeChangeButton(action: #selector(startExportMDRecording))
-        let exportMDRow = makeRow(title: "匯出 Markdown",
+        let exportMDRow = makeRow(target: .exportMD,
                                   value: exportMDValueLabel, button: exportMDChangeButton)
 
         toggleLatexValueLabel = makeValueLabel()
         toggleLatexChangeButton = makeChangeButton(action: #selector(startToggleLatexRecording))
-        let toggleLatexRow = makeRow(title: "LaTeX 公式切換",
+        let toggleLatexRow = makeRow(target: .toggleLatex,
                                      value: toggleLatexValueLabel, button: toggleLatexChangeButton)
 
-        let hint = NSTextField(wrappingLabelWithString: "按快捷鍵顯示懸浮面板並聚焦輸入框，再按一次隱藏。查找、匯出 Markdown / PDF 與 LaTeX 公式切換快捷鍵於面板內生效。注意：全局鍵若用單 ⌘+字母（如 ⌘N）會覆蓋其他 App 的同名快捷鍵，建議搭配 ⌥ 或 ⌃。")
-        hint.font = .systemFont(ofSize: 11)
-        hint.textColor = .tertiaryLabelColor
-        hint.translatesAutoresizingMaskIntoConstraints = false
+        hintLabel = NSTextField(wrappingLabelWithString: L10n.hotKeyHint)
+        hintLabel.font = .systemFont(ofSize: 11)
+        hintLabel.textColor = .tertiaryLabelColor
+        hintLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        statusLabel = NSTextField(labelWithString: "")
+        statusLabel = NSTextField(labelWithString: L10n.hotKeyStatusDefault)
         statusLabel.font = .systemFont(ofSize: 11)
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byWordWrapping
         statusLabel.maximumNumberOfLines = 3   // 5 組快捷鍵「回復預設」提示較長，3 行防截斷
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let resetButton = NSButton(title: "回復預設", target: self,
-                                   action: #selector(resetDefaults))
+        resetButton = NSButton(title: L10n.hotKeyResetButton, target: self,
+                               action: #selector(resetDefaults))
         resetButton.bezelStyle = .rounded
         resetButton.translatesAutoresizingMaskIntoConstraints = false
 
         let stack = NSStackView(views: [toggleRow, findRow, exportMDRow, exportPDFRow, toggleLatexRow,
-                                        hint, statusLabel, resetButton])
+                                        hintLabel, statusLabel, resetButton])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -138,12 +179,18 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
             stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            statusLabel.widthAnchor.constraint(equalToConstant: 380),
-            hint.widthAnchor.constraint(equalToConstant: 380),
+            statusLabel.widthAnchor.constraint(equalToConstant: 470),
+            hintLabel.widthAnchor.constraint(equalToConstant: 470),
         ])
 
         w.contentView = content
         window = w
+
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: .quickNoteLanguageDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.applyLocalization()
+        }
     }
 
     private func makeValueLabel() -> NSTextField {
@@ -151,25 +198,26 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
         label.font = .monospacedSystemFont(ofSize: 14, weight: .medium)
         label.alignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        label.widthAnchor.constraint(equalToConstant: 100).isActive = true
         return label
     }
 
     private func makeChangeButton(action: Selector) -> NSButton {
-        let b = NSButton(title: "變更…", target: self, action: action)
+        let b = NSButton(title: L10n.hotKeyChange, target: self, action: action)
         b.bezelStyle = .rounded
         b.translatesAutoresizingMaskIntoConstraints = false
         return b
     }
 
-    private func makeRow(title: String, value: NSTextField, button: NSButton) -> NSStackView {
-        let label = NSTextField(labelWithString: title)
+    private func makeRow(target: RecordingTarget, value: NSTextField, button: NSButton) -> NSStackView {
+        let label = NSTextField(labelWithString: target.rowTitle)
+        rowLabels[target] = label
         label.font = .systemFont(ofSize: 13)
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.widthAnchor.constraint(equalToConstant: 130).isActive = true
+        label.widthAnchor.constraint(equalToConstant: 175).isActive = true
         let row = NSStackView(views: [label, value, button])
         row.orientation = .horizontal
-        row.spacing = 10
+        row.spacing = 8
         return row
     }
 
@@ -204,9 +252,9 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
             }
         }()
 
-        button.title = "按新組合鍵…"
+        button.title = L10n.hotKeyRecordingButton
         label.stringValue = "…"
-        statusLabel.stringValue = "請直接按下新的快捷鍵組合；Esc 取消"
+        statusLabel.stringValue = L10n.hotKeyRecordingPrompt
         statusLabel.textColor = .secondaryLabelColor
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -215,7 +263,7 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
             if event.keyCode == UInt16(kVK_Escape) {
                 self.stopRecording()
                 self.refreshLabels()
-                self.statusLabel.stringValue = "已取消"
+                self.statusLabel.stringValue = L10n.hotKeyCancelled
                 return nil
             }
 
@@ -225,14 +273,14 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
             // F1–F12 可單獨或搭配任意修飾鍵；一般鍵必須含 ⌘⌥⌃ 之一（防純 ⇧ 吞字）
             let hasStrongMod = mods & UInt32(cmdKey | optionKey | controlKey) != 0
             guard hasStrongMod || combo.isFunctionKey else {
-                self.statusLabel.stringValue = "需搭配 ⌘ / ⌥ / ⌃ 至少一個（F1–F12 可單獨使用）"
+                self.statusLabel.stringValue = L10n.hotKeyNeedModifier
                 self.statusLabel.textColor = .systemOrange
                 return nil
             }
 
             // 死鍵守衛：選單映射不到的鍵保存後會靜默失效
             guard !combo.menuKeyEquivalent.isEmpty else {
-                self.statusLabel.stringValue = "此按鍵不支持作為快捷鍵，請換一組"
+                self.statusLabel.stringValue = L10n.hotKeyUnsupportedKey
                 self.statusLabel.textColor = .systemOrange
                 return nil
             }
@@ -246,7 +294,7 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
                 (.toggleLatex, HotKeyCombo.loadToggleLatex()),
             ]
             if let conflict = existing.first(where: { $0.0 != activeTarget && $0.1 == combo }) {
-                self.statusLabel.stringValue = "與「\(conflict.0.displayName)」快捷鍵重複，請換一組"
+                self.statusLabel.stringValue = L10n.hotKeyConflict(with: conflict.0.displayName)
                 self.statusLabel.textColor = .systemOrange
                 return nil
             }
@@ -264,7 +312,7 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
                 if activeTarget == .exportMD { panelReserved.remove(UInt32(kVK_Return)) }
                 let checkSet = (activeTarget == .toggle) ? alwaysReserved : panelReserved
                 if checkSet.contains(combo.keyCode) {
-                    self.statusLabel.stringValue = "\(combo.displayString) 已被系統編輯/面板內建功能佔用，請換一組"
+                    self.statusLabel.stringValue = L10n.hotKeyReserved(combo: combo.displayString)
                     self.statusLabel.textColor = .systemOrange
                     return nil
                 }
@@ -282,11 +330,11 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
             NSEvent.removeMonitor(m)
             keyMonitor = nil
         }
-        toggleChangeButton?.title = "變更…"
-        findChangeButton?.title = "變更…"
-        exportPDFChangeButton?.title = "變更…"
-        exportMDChangeButton?.title = "變更…"
-        toggleLatexChangeButton?.title = "變更…"
+        toggleChangeButton?.title = L10n.hotKeyChange
+        findChangeButton?.title = L10n.hotKeyChange
+        exportPDFChangeButton?.title = L10n.hotKeyChange
+        exportMDChangeButton?.title = L10n.hotKeyChange
+        toggleLatexChangeButton?.title = L10n.hotKeyChange
         if wasRecording { onResumeGlobalHotKey?() }
     }
 
@@ -294,45 +342,33 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
         switch target {
         case .find:
             combo.save(prefix: HotKeyCombo.findPrefix)
-            onHotKeysChanged?()
-            stopRecording(); refreshLabels()
-            statusLabel.stringValue = "已生效：\(combo.displayString)（查找）"
-            statusLabel.textColor = .systemGreen
-
         case .exportPDF:
             combo.save(prefix: HotKeyCombo.exportPDFPrefix)
-            onHotKeysChanged?()
-            stopRecording(); refreshLabels()
-            statusLabel.stringValue = "已生效：\(combo.displayString)（匯出 PDF）"
-            statusLabel.textColor = .systemGreen
-
         case .exportMD:
             combo.save(prefix: HotKeyCombo.exportMDPrefix)
-            onHotKeysChanged?()
-            stopRecording(); refreshLabels()
-            statusLabel.stringValue = "已生效：\(combo.displayString)（匯出 Markdown）"
-            statusLabel.textColor = .systemGreen
-
         case .toggleLatex:
             combo.save(prefix: HotKeyCombo.toggleLatexPrefix)
-            onHotKeysChanged?()
-            stopRecording(); refreshLabels()
-            statusLabel.stringValue = "已生效：\(combo.displayString)（LaTeX 公式切換）"
-            statusLabel.textColor = .systemGreen
-
         case .toggle:
             let old = HotKeyCombo.load()
             let ok = onTryUpdateToggleHotKey?(combo) ?? false
             stopRecording(); refreshLabels()
             if ok {
-                statusLabel.stringValue = "已生效：\(combo.displayString)"
+                statusLabel.stringValue = L10n.hotKeyToggleApplied(combo: combo.displayString)
                 statusLabel.textColor = .systemGreen
             } else {
                 let now = HotKeyCombo.load()
-                statusLabel.stringValue = "「\(combo.displayString)」註冊失敗（可能被其他 App 佔用），已保留 \(now == old ? old.displayString : now.displayString)"
+                let kept = now == old ? old.displayString : now.displayString
+                statusLabel.stringValue = L10n.hotKeyToggleFailed(requested: combo.displayString,
+                                                                  kept: kept)
                 statusLabel.textColor = .systemRed
             }
+            return
         }
+        onHotKeysChanged?()
+        stopRecording(); refreshLabels()
+        statusLabel.stringValue = L10n.hotKeyApplied(combo: combo.displayString,
+                                                     target: target.displayName)
+        statusLabel.textColor = .systemGreen
     }
 
     @objc private func resetDefaults() {
@@ -345,8 +381,13 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
         onHotKeysChanged?()
         refreshLabels()
         statusLabel.stringValue = ok
-            ? "已回復預設：\(HotKeyCombo.defaultCombo.displayString)（顯示/隱藏）、\(HotKeyCombo.defaultFindCombo.displayString)（查找）、\(HotKeyCombo.defaultExportMDCombo.displayString)（匯出 MD）、\(HotKeyCombo.defaultExportPDFCombo.displayString)（匯出 PDF）、\(HotKeyCombo.defaultToggleLatexCombo.displayString)（LaTeX）"
-            : "面板快捷鍵已回復預設；顯示/隱藏預設鍵被佔用，保留原鍵"
+            ? L10n.hotKeyResetSuccess(
+                toggle: HotKeyCombo.defaultCombo.displayString,
+                find: HotKeyCombo.defaultFindCombo.displayString,
+                md: HotKeyCombo.defaultExportMDCombo.displayString,
+                pdf: HotKeyCombo.defaultExportPDFCombo.displayString,
+                latex: HotKeyCombo.defaultToggleLatexCombo.displayString)
+            : L10n.hotKeyResetFallback
         statusLabel.textColor = ok ? .secondaryLabelColor : .systemOrange
     }
 }

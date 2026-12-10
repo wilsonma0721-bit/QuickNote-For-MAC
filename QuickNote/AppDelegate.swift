@@ -26,6 +26,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 主選單「匯出 Markdown 到下載資料夾」項目（key equivalent 隨使用者設定更新）
     private weak var exportMDMenuItem: NSMenuItem?
 
+    // 選單列項目（語言切換後即時刷新標題／勾選）
+    private weak var resetMenuItem: NSMenuItem?
+    private weak var hotKeysMenuItem: NSMenuItem?
+    private weak var languageMenuItem: NSMenuItem?
+    private weak var updateMenuItem: NSMenuItem?
+    private weak var quitMenuItem: NSMenuItem?
+    private weak var systemLanguageItem: NSMenuItem?
+    private weak var zhHantLanguageItem: NSMenuItem?
+    private weak var zhHansLanguageItem: NSMenuItem?
+    private weak var enLanguageItem: NSMenuItem?
+    private weak var jaLanguageItem: NSMenuItem?
+    private weak var koLanguageItem: NSMenuItem?
+    private var languageObserver: NSObjectProtocol?
+
+    // 主選單項目（語言切換後保留 key equivalent，只刷新標題）
+    private weak var editMenuItem: NSMenuItem?
+    private weak var undoMenuItem: NSMenuItem?
+    private weak var redoMenuItem: NSMenuItem?
+    private weak var cutMenuItem: NSMenuItem?
+    private weak var copyMenuItem: NSMenuItem?
+    private weak var pasteMenuItem: NSMenuItem?
+    private weak var selectAllMenuItem: NSMenuItem?
+
     // MARK: - 生命週期
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -42,6 +65,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panelController = FloatingPanelController()
         setupMainMenu()      // 讓 Cmd+A/C/V/X/Z 等編輯快捷鍵經主選單路由到編輯器
         setupStatusItem()
+        applyLocalization()
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: .quickNoteLanguageDidChange, object: nil, queue: .main
+        ) { [weak self] _ in self?.applyLocalization() }
 
         // 全局快捷鍵：從 UserDefaults 載入（預設 ⌥Space 顯示/隱藏、⌥⇧P 釘選）
         HotKeySettingsWindowController.shared.onHotKeysChanged = { [weak self] in
@@ -73,6 +100,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         registerHotKeys()
         AppUpdater.shared.checkAtLaunch()   // GitHub Releases 靜默檢查（未配置倉庫自動跳過）
+    }
+
+    deinit {
+        if let languageObserver { NotificationCenter.default.removeObserver(languageObserver) }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -154,23 +185,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             showHotKeyConflictAlert(failed: failed,
                                     fallback: HotKeyCombo.defaultCombo.displayString,
                                     fallbackOK: restoredOK,
-                                    purpose: "顯示 / 隱藏面板")
+                                    purpose: L10n.conflictPurposeToggle)
         }
 
     }
 
     /// 快捷鍵被其他 App 佔用時的系統提示（避免使用者以為程式壞掉）
     private func showHotKeyConflictAlert(failed: String, fallback: String,
-                                         fallbackOK: Bool, purpose: String) {
+                                            fallbackOK: Bool, purpose: String) {
+        let localizedPurpose = purpose == L10n.conflictPurposeToggle
+            ? L10n.conflictPurposeToggle : purpose
         DispatchQueue.main.async {
             let alert = NSAlert()
-            alert.messageText = "快捷鍵 \(failed) 已被其他 App 佔用"
+            alert.messageText = L10n.conflictTitle(failed: failed)
             alert.informativeText = fallbackOK
-                ? "「\(purpose)」已改用 \(fallback)。可到選單列「快捷鍵設定…」換一組。"
-                : "「\(purpose)」的預設 \(fallback) 也被佔用，請到選單列「快捷鍵設定…」手動指定一組。"
+                ? L10n.conflictFallbackMessage(purpose: localizedPurpose, fallback: fallback)
+                : L10n.conflictNoFallbackMessage(purpose: localizedPurpose, fallback: fallback)
             alert.alertStyle = .warning
-            alert.addButton(withTitle: "打開快捷鍵設定")
-            alert.addButton(withTitle: "知道了")
+            alert.addButton(withTitle: L10n.conflictOpenSettings)
+            alert.addButton(withTitle: L10n.conflictGotIt)
             NSApp.activate(ignoringOtherApps: true)
             if alert.runModal() == .alertFirstButtonReturn {
                 HotKeySettingsWindowController.shared.show()
@@ -185,40 +218,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let button = statusItem.button {
             button.image = NSImage(systemSymbolName: "note.text",
                                    accessibilityDescription: "QuickNote")
-            button.toolTip = "QuickNote — 懸浮文字筆記"
+            button.toolTip = L10n.statusTooltip
         }
 
         let menu = NSMenu()
         menu.delegate = self
 
-        let toggle = NSMenuItem(title: "顯示 / 隱藏",
+        let toggle = NSMenuItem(title: L10n.hotKeyTarget("toggle"),
                                 action: #selector(togglePanel), keyEquivalent: "")
         toggle.target = self
         menu.addItem(toggle)
         toggleMenuItem = toggle
         refreshToggleMenuTitle()
 
-        let reset = NSMenuItem(title: "重設位置",
-                               action: #selector(resetPosition), keyEquivalent: "")
+        let reset = NSMenuItem(title: L10n.menuResetPosition,
+                                action: #selector(resetPosition), keyEquivalent: "")
         reset.target = self
         menu.addItem(reset)
+        resetMenuItem = reset
 
-        let hotKeys = NSMenuItem(title: "快捷鍵設定…",
+        let hotKeys = NSMenuItem(title: L10n.menuHotKeySettings,
                                  action: #selector(openHotKeySettings), keyEquivalent: "")
         hotKeys.target = self
         menu.addItem(hotKeys)
+        hotKeysMenuItem = hotKeys
 
-        let update = NSMenuItem(title: "檢查更新…",
+        // 語言子選單：跟隨系統、分隔線、五種具體語言（含日本語 / 한국어）
+        let language = NSMenuItem(title: L10n.menuLanguage, action: nil, keyEquivalent: "")
+        let languageMenu = NSMenu()
+        let system = NSMenuItem(title: L10n.menuFollowSystem,
+                                action: #selector(languageSelected(_:)), keyEquivalent: "")
+        system.representedObject = AppLanguage.system.rawValue
+        system.target = self
+        languageMenu.addItem(system)
+        languageMenu.addItem(.separator())
+        let hant = NSMenuItem(title: L10n.menuChineseTraditional,
+                              action: #selector(languageSelected(_:)), keyEquivalent: "")
+        hant.representedObject = AppLanguage.zhHant.rawValue
+        hant.target = self
+        languageMenu.addItem(hant)
+        let hans = NSMenuItem(title: L10n.menuChineseSimplified,
+                              action: #selector(languageSelected(_:)), keyEquivalent: "")
+        hans.representedObject = AppLanguage.zhHans.rawValue
+        hans.target = self
+        languageMenu.addItem(hans)
+        let english = NSMenuItem(title: L10n.menuEnglish,
+                                 action: #selector(languageSelected(_:)), keyEquivalent: "")
+        english.representedObject = AppLanguage.en.rawValue
+        english.target = self
+        languageMenu.addItem(english)
+        let japanese = NSMenuItem(title: "日本語",
+                                  action: #selector(languageSelected(_:)), keyEquivalent: "")
+        japanese.representedObject = AppLanguage.ja.rawValue
+        japanese.target = self
+        languageMenu.addItem(japanese)
+        let korean = NSMenuItem(title: "한국어",
+                                action: #selector(languageSelected(_:)), keyEquivalent: "")
+        korean.representedObject = AppLanguage.ko.rawValue
+        korean.target = self
+        languageMenu.addItem(korean)
+        language.submenu = languageMenu
+        menu.addItem(language)
+        languageMenuItem = language
+        systemLanguageItem = system
+        zhHantLanguageItem = hant
+        zhHansLanguageItem = hans
+        enLanguageItem = english
+        jaLanguageItem = japanese
+        koLanguageItem = korean
+
+        let update = NSMenuItem(title: L10n.menuCheckUpdates,
                                 action: #selector(checkForUpdates), keyEquivalent: "")
         update.target = self
         menu.addItem(update)
+        updateMenuItem = update
 
         menu.addItem(.separator())
 
-        let quit = NSMenuItem(title: "結束 QuickNote",
+        let quit = NSMenuItem(title: L10n.menuQuit,
                               action: #selector(quitApp), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
+        quitMenuItem = quit
 
         statusItem.menu = menu
     }
@@ -231,7 +312,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func refreshToggleMenuTitle() {
         let visible = panelController?.isPanelVisible ?? false
         let combo = HotKeyCombo.load().displayString
-        toggleMenuItem?.title = visible ? "隱藏面板（\(combo)）" : "顯示面板（\(combo)）"
+        toggleMenuItem?.title = L10n.menuTogglePanel(visible: visible, combo: combo)
+    }
+
+    @objc private func applyLocalization() {
+        statusItem?.button?.toolTip = L10n.statusTooltip
+        refreshToggleMenuTitle()
+        resetMenuItem?.title = L10n.menuResetPosition
+        hotKeysMenuItem?.title = L10n.menuHotKeySettings
+        languageMenuItem?.title = L10n.menuLanguage
+        updateMenuItem?.title = L10n.menuCheckUpdates
+        quitMenuItem?.title = L10n.menuQuit
+
+        let selection = L10n.shared.selection
+        systemLanguageItem?.title = L10n.menuFollowSystem
+        zhHantLanguageItem?.title = L10n.menuChineseTraditional
+        zhHansLanguageItem?.title = L10n.menuChineseSimplified
+        enLanguageItem?.title = L10n.menuEnglish
+        jaLanguageItem?.title = "日本語"
+        koLanguageItem?.title = "한국어"
+        systemLanguageItem?.state = selection == .system ? .on : .off
+        zhHantLanguageItem?.state = selection == .zhHant ? .on : .off
+        zhHansLanguageItem?.state = selection == .zhHans ? .on : .off
+        enLanguageItem?.state = selection == .en ? .on : .off
+        jaLanguageItem?.state = selection == .ja ? .on : .off
+        koLanguageItem?.state = selection == .ko ? .on : .off
+
+        editMenuItem?.title = L10n.menuEdit
+        undoMenuItem?.title = L10n.menuUndo
+        redoMenuItem?.title = L10n.menuRedo
+        cutMenuItem?.title = L10n.menuCut
+        copyMenuItem?.title = L10n.menuCopy
+        pasteMenuItem?.title = L10n.menuPaste
+        selectAllMenuItem?.title = L10n.menuSelectAll
+        exportMDMenuItem?.title = L10n.menuExportMarkdown
+        exportPDFMenuItem?.title = L10n.menuExportPDF
+        findMenuItem?.title = L10n.menuFind
+        toggleLatexMenuItem?.title = L10n.menuToggleLatex
+    }
+
+    @objc private func languageSelected(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let language = AppLanguage(rawValue: raw) else { return }
+        L10n.shared.selection = language
+        applyLocalization()
     }
 
     // MARK: - 選單動作
@@ -266,45 +390,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let mainMenu = NSMenu()
 
         let editItem = NSMenuItem()
-        let editMenu = NSMenu(title: "Edit")
+        let editMenu = NSMenu(title: L10n.menuEdit)
 
-        editMenu.addItem(withTitle: "Undo",
-                         action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = editMenu.addItem(withTitle: "Redo",
+        let undoItem = editMenu.addItem(withTitle: L10n.menuUndo,
+                                        action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = editMenu.addItem(withTitle: L10n.menuRedo,
                                     action: Selector(("redo:")), keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "Cut",
-                         action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy",
-                         action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste",
-                         action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Select All",
-                         action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let cutItem = editMenu.addItem(withTitle: L10n.menuCut,
+                                       action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        let copyItem = editMenu.addItem(withTitle: L10n.menuCopy,
+                                        action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        let pasteItem = editMenu.addItem(withTitle: L10n.menuPaste,
+                                         action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        let selectAllItem = editMenu.addItem(withTitle: L10n.menuSelectAll,
+                                             action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem = editItem
+        undoMenuItem = undoItem
+        redoMenuItem = redo
+        cutMenuItem = cutItem
+        copyMenuItem = copyItem
+        pasteMenuItem = pasteItem
+        selectAllMenuItem = selectAllItem
         editMenu.addItem(.separator())
         // 匯出 Markdown（預設 ⌘↩，可在快捷鍵設定自訂）；經 responder chain 派發
-        let exportItem = editMenu.addItem(withTitle: "匯出 Markdown 到下載資料夾",
+        let exportItem = editMenu.addItem(withTitle: L10n.menuExportMarkdown,
                                           action: #selector(NoteContentView.exportMarkdown),
                                           keyEquivalent: "")
         applyKeyEquivalent(HotKeyCombo.loadExportMD(), to: exportItem)
         exportMDMenuItem = exportItem
         // 匯出 PDF（預設 ⌘⇧E，可在快捷鍵設定自訂）；經 responder chain 派發
-        let exportPDFItem = editMenu.addItem(withTitle: "匯出 PDF 到下載資料夾",
+        let exportPDFItem = editMenu.addItem(withTitle: L10n.menuExportPDF,
                                              action: #selector(NoteContentView.exportPDF),
                                              keyEquivalent: "")
         applyKeyEquivalent(HotKeyCombo.loadExportPDF(), to: exportPDFItem)
         exportPDFMenuItem = exportPDFItem
 
         // 查找（預設 ⌘F，可在快捷鍵設定自訂）；面板內生效，經 responder chain 派發
-        let findItem = editMenu.addItem(withTitle: "查找…",
+        let findItem = editMenu.addItem(withTitle: L10n.menuFind,
                                         action: #selector(NoteContentView.openFind),
                                         keyEquivalent: "")
         applyKeyEquivalent(HotKeyCombo.loadFind(), to: findItem)
         findMenuItem = findItem
 
         // LaTeX 公式切換（預設 ⌘⇧L，可在快捷鍵設定自訂）；經 responder chain 派發
-        let latexItem = editMenu.addItem(withTitle: "切換 LaTeX 公式顯示",
+        let latexItem = editMenu.addItem(withTitle: L10n.menuToggleLatex,
                                          action: #selector(NoteContentView.toggleLatexRender),
                                          keyEquivalent: "")
         applyKeyEquivalent(HotKeyCombo.loadToggleLatex(), to: latexItem)

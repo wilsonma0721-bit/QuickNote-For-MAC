@@ -25,6 +25,8 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
     private var webView: WKWebView?
     private var pageLoaded = false
     private var pendingBase64: String?
+    private var lastRenderedBase64: String?
+    private var languageObserver: NSObjectProtocol?
 
     /// 正式渲染完成回呼（恢復捲動比例用）
     var onRenderReady: (() -> Void)?
@@ -32,14 +34,32 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: .quickNoteLanguageDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.applyLanguageChange()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     deinit {
+        if let languageObserver {
+            NotificationCenter.default.removeObserver(languageObserver)
+        }
         webView?.configuration.userContentController
             .removeScriptMessageHandler(forName: Self.bridgeName)
         webView?.navigationDelegate = nil
+    }
+
+    /// 語言切換：只更新 JS 語言變數並用快取的原始筆記重渲染，不重建 WebView。
+    private func applyLanguageChange() {
+        guard let b64 = lastRenderedBase64 else { return }
+        let lang = L10n.shared.current.rawValue
+        webView?.evaluateJavaScript(
+            "window.__qnSetLanguage && window.__qnSetLanguage('\(lang)');"
+            + "window.renderLatexNote && window.renderLatexNote('\(b64)', \(isDarkAppearance), '\(lang)');",
+            completionHandler: nil)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -50,11 +70,14 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
     func render(text: String) {
         ensureWebView()
         let b64 = Data(text.utf8).base64EncodedString()
+        lastRenderedBase64 = b64
+        let lang = L10n.shared.current.rawValue
         // 首屏競態防護：HTML 尚未載入完成時 JS 函式不存在，evaluateJavaScript 會
         // 靜默失敗 → 必須存 pending，待 didFinish 統一觸發（冷啟動首次預覽不卡占位）
         if pageLoaded {
-            webView?.evaluateJavaScript("window.renderLatexNote('\(b64)', \(isDarkAppearance))",
-                                        completionHandler: nil)
+            webView?.evaluateJavaScript(
+                "window.renderLatexNote('\(b64)', \(isDarkAppearance), '\(lang)')",
+                completionHandler: nil)
         } else {
             pendingBase64 = b64   // 只保留最新一份
         }
@@ -120,7 +143,7 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
         ])
         webView = wv
 
-        wv.loadHTMLString(Self.makeHTML(isDark: isDarkAppearance),
+        wv.loadHTMLString(Self.makeHTML(isDark: isDarkAppearance, lang: L10n.shared.current),
                           baseURL: URL(string: "https://cdn.jsdelivr.net"))
     }
 
@@ -130,8 +153,10 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
         pageLoaded = true
         if let b64 = pendingBase64 {
             pendingBase64 = nil
-            webView.evaluateJavaScript("window.renderLatexNote('\(b64)', \(isDarkAppearance))",
-                                       completionHandler: nil)
+            let lang = L10n.shared.current.rawValue
+            webView.evaluateJavaScript(
+                "window.renderLatexNote('\(b64)', \(isDarkAppearance), '\(lang)')",
+                completionHandler: nil)
         }
     }
 
@@ -172,10 +197,10 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
 
     // MARK: - HTML 外殼（宿主差異僅 CSS 主題與橋接；編譯器來自共用引擎）
 
-    private static func makeHTML(isDark: Bool) -> String {
+    private static func makeHTML(isDark: Bool, lang: ResolvedLanguage) -> String {
         let head = ##"""
                 <!DOCTYPE html>
-                <html lang="zh-Hant">
+                <html lang="__LANG__">
                 <head>
                 <meta charset="utf-8">
                 <style>
@@ -336,7 +361,7 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
                 </style>
                 </head>
                 <body class="__THEME__">
-                <div id="content"><div class="qn-placeholder">正在載入排版引擎…</div></div>
+                <div id="content"><div class="qn-placeholder">__LOADING__</div></div>
                 <script>
         """##
 
@@ -420,17 +445,18 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
 
                 function doRender(b64, dark) {
                   window.__setTheme(dark);
+                  window.__lastB64 = b64;
                   const raw = decodeUTF8Base64(b64);
                   // 真離線（全部 CDN 失敗）才走 Unicode 降級；PDF 宿主不受影響
                   const fallback = katexReady ? null : emitUnicode;
                   let html;
                   try {
-                    html = renderMarkdownAndLatex(raw, katexReady, fallback);
+                    html = renderMarkdownAndLatex(raw, katexReady, fallback, LTX_LANG);
                   } catch (e) {
                     html = '<div class="plain-note">' + escapeHTML(raw) + "</div>";
                   }
                   if (!katexReady) {
-                    html = '<div class="offline-badge">離線模式</div>' + html;
+                    html = '<div class="offline-badge">' + getLtxStrings(LTX_LANG).offlineBadge + '</div>' + html;
                   }
                   content.innerHTML = html;
                   // 動態兜底：自訂 \tag{...} 可能遠寬於 3.4em，以實際像素撐開右側安全區。
@@ -460,7 +486,8 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
                   el.scrollTop = Math.max(0, Math.min(1, f)) * max;
                 };
 
-                window.renderLatexNote = function(b64, dark) {
+                window.renderLatexNote = function(b64, dark, lang) {
+                  if (lang) __qnSetLanguage(lang);
                   pendingB64 = b64;          // 多次切換只留最新一份
                   pendingDark = dark;
                   window.__setTheme(dark);
@@ -502,15 +529,18 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
                     pendingB64 = null;
                     doRender(b, d);
                   } else {
-                    content.innerHTML = '<div class="qn-placeholder">按快捷鍵或工具列按鈕渲染筆記</div>';
+                    content.innerHTML = '<div class="qn-placeholder">' + getLtxStrings(LTX_LANG).idlePlaceholder + '</div>';
                   }
                 })();
         """##
 
-        let html = head + "\n" + LatexRenderEngine.compilerJS + "\n"
+        let html = head + "\n" + LatexRenderEngine.compilerJS(lang: lang) + "\n"
                  + LatexRenderEngine.unicodeFallbackJS + "\n" + host
                  + "\n</script>\n</body>\n</html>"
         return html.replacingOccurrences(of: "__THEME__", with: isDark ? "dark" : "")
+                   .replacingOccurrences(of: "__LANG__", with: lang.rawValue)
+                   .replacingOccurrences(of: "__LOADING__",
+                                         with: L10n.latexLoadingPlaceholder)
     }
 }
 

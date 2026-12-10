@@ -15,6 +15,10 @@ final class FindBarView: NSVisualEffectView, NSTextFieldDelegate {
 
     let field = NSTextField()
     private let countLabel = NSTextField(labelWithString: "")
+    private var upButton: FindBarButton!
+    private var downButton: FindBarButton!
+    private var closeButton: FindBarButton!
+    private var languageObserver: NSObjectProtocol?
     var onChange: ((String) -> Void)?
     var onNext: (() -> Void)?
     var onPrevious: (() -> Void)?
@@ -31,7 +35,6 @@ final class FindBarView: NSVisualEffectView, NSTextFieldDelegate {
         layer?.borderWidth = 0.5
         layer?.borderColor = NSColor.separatorColor.cgColor
 
-        field.placeholderString = "查找"
         field.font = .systemFont(ofSize: 12)
         field.delegate = self
         field.focusRingType = .none
@@ -51,14 +54,14 @@ final class FindBarView: NSVisualEffectView, NSTextFieldDelegate {
         countLabel.setContentHuggingPriority(.required, for: .horizontal)
         countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let up = makeButton(symbol: "chevron.up", tip: "上一個（⇧↩）",
-                            action: #selector(prevPressed))
-        let down = makeButton(symbol: "chevron.down", tip: "下一個（↩）",
-                              action: #selector(nextPressed))
-        let close = makeButton(symbol: "xmark", tip: "關閉（⎋）",
-                               action: #selector(closePressed))
+        upButton = makeButton(symbol: "chevron.up", tip: L10n.findPreviousTip,
+                              action: #selector(prevPressed))
+        downButton = makeButton(symbol: "chevron.down", tip: L10n.findNextTip,
+                                action: #selector(nextPressed))
+        closeButton = makeButton(symbol: "xmark", tip: L10n.findCloseTip,
+                                 action: #selector(closePressed))
 
-        let stack = NSStackView(views: [field, countLabel, up, down, close])
+        let stack = NSStackView(views: [field, countLabel, upButton, downButton, closeButton])
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 4
@@ -76,9 +79,37 @@ final class FindBarView: NSVisualEffectView, NSTextFieldDelegate {
         let minField = field.widthAnchor.constraint(greaterThanOrEqualToConstant: 56)
         minField.priority = NSLayoutConstraint.Priority(999)
         minField.isActive = true
+
+        applyLocalization()
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: .quickNoteLanguageDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.applyLocalization()
+        }
+    }
+
+    deinit {
+        if let languageObserver {
+            NotificationCenter.default.removeObserver(languageObserver)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 只更新文案，不改動 v1.2.8 的任何 Auto Layout / 熱區設定。
+    private func applyLocalization() {
+        field.placeholderString = L10n.findPlaceholder
+        setButtonTip(upButton, L10n.findPreviousTip)
+        setButtonTip(downButton, L10n.findNextTip)
+        setButtonTip(closeButton, L10n.findCloseTip)
+    }
+
+    private func setButtonTip(_ button: FindBarButton?, _ tip: String) {
+        guard let button else { return }
+        button.toolTip = tip
+        button.image = NSImage(systemSymbolName: button.symbolName,
+                               accessibilityDescription: tip)
+    }
 
     /// 非激活懸浮面板中首擊也先命中查找條本身，不被窗口激活流程吞掉
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -100,8 +131,9 @@ final class FindBarView: NSVisualEffectView, NSTextFieldDelegate {
         }
     }
 
-    private func makeButton(symbol: String, tip: String, action: Selector) -> NSButton {
+    private func makeButton(symbol: String, tip: String, action: Selector) -> FindBarButton {
         let b = FindBarButton(title: "", target: self, action: action)
+        b.symbolName = symbol
         b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
         b.imagePosition = .imageOnly
         b.isBordered = false
@@ -164,5 +196,6 @@ final class FindBarView: NSVisualEffectView, NSTextFieldDelegate {
 /// 無邊框 SF Symbol 按鈕：nonactivatingPanel 未聚焦時首擊即響應，
 /// 22pt 固定高度保證圖示外的上下邊緣仍可點擊。
 private final class FindBarButton: NSButton {
+    var symbolName: String = ""
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

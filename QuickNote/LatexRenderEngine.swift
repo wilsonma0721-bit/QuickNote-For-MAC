@@ -17,9 +17,57 @@ import Foundation
 
 enum LatexRenderEngine {
 
+    /// 五語引導層：注入 LTX_LANG / LTX_STRINGS / formatToday / getLtxStrings。
+    /// 由 Swift 端 L10n 字典生成，保证 JS 與 AppKit 文案完全一致。
+    static func localeJS(lang: ResolvedLanguage) -> String {
+        let languages: [ResolvedLanguage] = [.zhHant, .zhHans, .en, .ja, .ko]
+        var entries: [String] = []
+        for l in languages {
+            let dict: [(String, String)] = [
+                ("abstractTitle", L10n.string(.latexAbstractTitle, in: l)),
+                ("algorithmLabel", L10n.string(.latexAlgorithmLabel, in: l)),
+                ("tableLabel", L10n.string(.latexTableLabel, in: l)),
+                ("referencesTitle", L10n.string(.latexReferencesTitle, in: l)),
+                ("tocTitle", L10n.string(.latexTocTitle, in: l)),
+                ("offlineBadge", L10n.string(.latexOfflineBadge, in: l)),
+                ("loadingPlaceholder", L10n.string(.latexLoadingPlaceholder, in: l)),
+                ("idlePlaceholder", L10n.string(.latexIdlePlaceholder, in: l)),
+            ]
+            let body = dict.map { "\"\($0.0)\": \"\(jsEscape($0.1))\"" }.joined(separator: ",")
+            entries.append("\"\(l.rawValue)\": {\(body)}")
+        }
+        return """
+        let LTX_LANG = "\(lang.rawValue)";
+        const LTX_STRINGS = {\(entries.joined(separator: ","))};
+        function getLtxStrings(lang) { return LTX_STRINGS[lang] || LTX_STRINGS["zh-Hant"]; }
+        function formatToday(lang) {
+          const d = new Date();
+          const y = d.getFullYear(), m = d.getMonth() + 1, day = d.getDate();
+          if (lang === "ja") return `${y}年${m}月${day}日`;
+          if (lang === "ko") return `${y}년 ${m}월 ${day}일`;
+          if (lang === "en") {
+            const months = ["January","February","March","April","May","June",
+                            "July","August","September","October","November","December"];
+            return `${months[m - 1]} ${day}, ${y}`;
+          }
+          return `${y}年${m}月${day}日`;
+        }
+        function __qnSetLanguage(lang) { if (LTX_STRINGS[lang]) LTX_LANG = lang; }
+        """
+    }
+
     /// 共用雙模編譯器（PDF 與預覽唯一解析來源）
-    static let compilerJS: String = ##"""
-    const TODAY_STR = (() => { const d = new Date(); return `${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日`; })();
+    static func compilerJS(lang: ResolvedLanguage) -> String {
+        localeJS(lang: lang) + "\n" + compilerJSBase
+    }
+
+    private static func jsEscape(_ s: String) -> String {
+        s.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: "\\n")
+    }
+
+    private static let compilerJSBase: String = ##"""
 
             function decodeUTF8Base64(b64) {
               const bin = atob(b64);
@@ -357,7 +405,7 @@ enum LatexRenderEngine {
             }
 
             // 完整 LaTeX 文檔編譯器（當檢測到 \documentclass 或 \begin{document} 時調用）
-            function compileFullLatexDocument(rawTex, hasKatex, mathFallback = null) {
+            function compileFullLatexDocument(rawTex, hasKatex, mathFallback = null, lang = LTX_LANG) {
               const verbatimStore = [];
               const mathStore = [];
               const footnotes = [];
@@ -573,7 +621,7 @@ enum LatexRenderEngine {
               // 4. 行內富文本與特殊轉義遞歸渲染器
               function formatInline(txt) {
                 let res = escapeHTML(txt);
-                res = res.replace(/\\today\b/g, TODAY_STR);
+                res = res.replace(/\\today\b/g, formatToday(lang));
                 // 遞歸處理嵌套命令：\textbf, \textit, \underline, \texttt, \emph, \large, \footnote
                 const inlineCmds = {
                   textbf: c => `<strong>${c}</strong>`,
@@ -721,7 +769,7 @@ enum LatexRenderEngine {
               // abstract 環境
               body = body.replace(/\\begin\{abstract\}([\s\S]*?)\\end\{abstract\}/g, (_, content) => {
                 return pushBlock(
-                  `<div class="doc-abstract"><div class="doc-abstract-title">摘要 / Abstract</div>` +
+                  `<div class="doc-abstract"><div class="doc-abstract-title">${getLtxStrings(lang).abstractTitle}</div>` +
                   `<p>${formatInline(content.trim())}</p></div>`
                 );
               });
@@ -798,7 +846,7 @@ enum LatexRenderEngine {
                 }
                 return pushBlock(
                   `<div class="ltx-algorithm" id="alg-${algCount}">` +
-                  (capText ? `<div class="ltx-caption">算法 ${algCount}：${formatInline(capText)}</div>` : "") +
+                  (capText ? `<div class="ltx-caption">${getLtxStrings(lang).algorithmLabel} ${algCount}：${formatInline(capText)}</div>` : "") +
                   algHTML + `</div>`
                 );
               });
@@ -938,7 +986,7 @@ enum LatexRenderEngine {
                 const tableHTML = tabMatch ? buildTabularHTML(tabMatch) : "";
                 return pushBlock(
                   `<figure class="ltx-table" id="tab-${tabCount}">` +
-                  (capText ? `<div class="ltx-caption">表 ${tabCount}：${formatInline(capText)}</div>` : "") +
+                  (capText ? `<div class="ltx-caption">${getLtxStrings(lang).tableLabel} ${tabCount}：${formatInline(capText)}</div>` : "") +
                   tableHTML + `</figure>`
                 );
               });
@@ -1018,7 +1066,7 @@ enum LatexRenderEngine {
               // 參考文獻 (thebibliography)
               body = body.replace(/\\begin\{thebibliography\}\{[^}]*\}([\s\S]*?)\\end\{thebibliography\}/g, (_, inner) => {
                 const items = inner.split(/\\bibitem\{([^}]+)\}/).slice(1);
-                let bibHTML = `<div class="ltx-bib"><h2 class="ltx-sec">參考文獻 / References</h2>`;
+                let bibHTML = `<div class="ltx-bib"><h2 class="ltx-sec">${getLtxStrings(lang).referencesTitle}</h2>`;
                 for (let k = 0; k < items.length; k += 2) {
                   bibCount++;
                   const key = items[k].trim();
@@ -1037,7 +1085,7 @@ enum LatexRenderEngine {
                   `<div class="ltx-toc-item ltx-toc-l${e.level}">` +
                   `<a class="ltx-ref" href="#${e.id}">${e.num}&emsp;${formatInline(e.title)}</a></div>`
                 ).join("");
-                return pushBlock(`<div class="ltx-toc"><div class="ltx-toc-title">目錄 / Contents</div>${items}</div>`);
+                return pushBlock(`<div class="ltx-toc"><div class="ltx-toc-title">${getLtxStrings(lang).tocTitle}</div>${items}</div>`);
               });
 
               // 6. 普通段落組裝
@@ -1086,10 +1134,10 @@ enum LatexRenderEngine {
               return finalHTML;
             }
 
-            function renderMarkdownAndLatex(raw, hasKatex, mathFallback = null) {
+            function renderMarkdownAndLatex(raw, hasKatex, mathFallback = null, lang = LTX_LANG) {
               // 1. 代碼塊感知檢測：僅真正的完整 LaTeX 文檔才走全文 LaTeX 編譯器
               if (isFullLatexDocument(raw)) {
-                return compileFullLatexDocument(raw, hasKatex, mathFallback);
+                return compileFullLatexDocument(raw, hasKatex, mathFallback, lang);
               }
               const canMath = hasKatex || !!mathFallback;
 

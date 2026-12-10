@@ -182,7 +182,7 @@ final class PDFExporter: NSObject, WKNavigationDelegate, WKScriptMessageHandler 
         // 外殼：A4 印刷 CSS（宿主差異僅此處）；解析編譯器一律來自共用引擎
         let head = ##"""
                 <!DOCTYPE html>
-                <html lang="zh-Hant">
+                <html lang="__LANG__">
                 <head>
                 <meta charset="utf-8">
                 <style>
@@ -261,6 +261,7 @@ final class PDFExporter: NSObject, WKNavigationDelegate, WKScriptMessageHandler 
         """##
         let host = ##"""
                 const bridge = window.webkit.messageHandlers.pdfBridge;
+        const LANG = "__LANG__";
         const RAW_MD = decodeUTF8Base64("__B64_MD__");
 
         let measured = false;
@@ -326,7 +327,7 @@ final class PDFExporter: NSObject, WKNavigationDelegate, WKScriptMessageHandler 
                     //（避免無樣式 KaTeX HTML 的 MathML 重影與公式跑版）
                     const hasKatex = katexOK && cssOK && typeof katex !== "undefined";
                     document.getElementById("content").innerHTML =
-                      renderMarkdownAndLatex(RAW_MD, hasKatex);
+                      renderMarkdownAndLatex(RAW_MD, hasKatex, null, LANG);
                     fitEquationTags();
                     await reportReady();
                   } catch (err) {
@@ -338,7 +339,10 @@ final class PDFExporter: NSObject, WKNavigationDelegate, WKScriptMessageHandler 
                   }
                 })();
         """##
-        let html = head + "\n" + LatexRenderEngine.compilerJS + "\n" + host + "\n</script>\n</body>\n</html>"
+        let lang = L10n.shared.current
+        let html = head + "\n" + LatexRenderEngine.compilerJS(lang: lang) + "\n"
+                 + host + "\n</script>\n</body>\n</html>"
         return html.replacingOccurrences(of: "__B64_MD__", with: base64Markdown)
+                   .replacingOccurrences(of: "__LANG__", with: lang.rawValue)
     }
 }

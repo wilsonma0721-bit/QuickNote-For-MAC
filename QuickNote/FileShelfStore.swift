@@ -151,28 +151,29 @@ final class FileShelfStore {
         let fmt = DateFormatter()
         fmt.dateFormat = "yyyy-MM-dd_HHmmss"
         let stamp = fmt.string(from: Date())
+        let prefix = L10n.clipboardPrefix
 
         // 3. PDF 資料（如 Preview 複製頁面）
         if let pdf = pb.data(forType: .pdf) {
             return addData(pdf, fileExtension: "pdf",
-                           displayName: "剪貼板_\(stamp).pdf") != nil
+                           displayName: "\(prefix)\(stamp).pdf") != nil
         }
         // 4. 圖片資料（截圖、瀏覽器複製圖片）
         if let png = pb.data(forType: .png) {
             return addData(png, fileExtension: "png",
-                           displayName: "剪貼板_\(stamp).png") != nil
+                           displayName: "\(prefix)\(stamp).png") != nil
         }
         if let tiff = pb.data(forType: .tiff),
            let rep = NSBitmapImageRep(data: tiff),
            let png = rep.representation(using: .png, properties: [:]) {
             return addData(png, fileExtension: "png",
-                           displayName: "剪貼板_\(stamp).png") != nil
+                           displayName: "\(prefix)\(stamp).png") != nil
         }
         // 5. 純文字（僅列表焦點明確要求收納時）：落盤成 .txt
         if ignoringText, let text = pb.string(forType: .string), !text.isEmpty,
            let data = text.data(using: .utf8) {
             return addData(data, fileExtension: "txt",
-                           displayName: "剪貼板_\(stamp).txt") != nil
+                           displayName: "\(prefix)\(stamp).txt") != nil
         }
         return false
     }
