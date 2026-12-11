@@ -6,6 +6,8 @@
 //  App 私有的 Application Support 暫存目錄（原檔不動），
 //  清單持久化到 UserDefaults，下次打開保留。
 //
+//  檔名策略：磁碟實際檔名與介面顯示名完全一致；同名以 -2 / -3 遞增避重名。
+//
 
 import AppKit
 
@@ -14,8 +16,8 @@ final class FileShelfStore {
     static let shared = FileShelfStore()
 
     struct Item: Codable, Equatable, Hashable {
-        let fileName: String    // 暫存目錄內的唯一檔名
-        let displayName: String // 原始檔名（顯示用）
+        let fileName: String    // 暫存目錄內的唯一檔名（= displayName）
+        let displayName: String // 介面顯示名（= fileName）
         let addedAt: Date
     }
 
@@ -43,6 +45,10 @@ final class FileShelfStore {
                 FileManager.default.fileExists(atPath: url(for: $0).path)
             }
         }
+        pendingLock.lock()
+        knownNames = Set(items.map { $0.fileName.lowercased() })
+        pendingLock.unlock()
+        migrateLegacyItemsIfNeeded()
     }
 
     func url(for item: Item) -> URL {
@@ -52,15 +58,23 @@ final class FileShelfStore {
     /// 後台串行 IO 隊列：大檔案/資料夾拷貝不凍結主執行緒
     private let ioQueue = DispatchQueue(label: "QuickNote.shelfIO", qos: .userInitiated)
 
-    /// 保護背景拷貝完成但尚未合併回主執行緒 items 的暫存佇列（防退出時遺失成孤兒檔）
+    /// 保護 pendingAdded / reservedNames / knownNames 的鎖
     private let pendingLock = NSLock()
     private var pendingAdded: [Item] = []
+    /// 正在拷貝但尚未合入 items 的檔名（小寫）
+    private var reservedNames: Set<String> = []
+    /// 已存在條目的檔名（小寫），供背景執行緒無資料競爭地判重
+    private var knownNames: Set<String> = []
 
     /// 將背景拷貝完成的條目合併進 items 並持久化（必須在主執行緒呼叫）
     private func drainPendingAdded(notifyUI: Bool = true) {
         pendingLock.lock()
         let batch = pendingAdded
         pendingAdded.removeAll()
+        for item in batch {
+            reservedNames.remove(item.fileName.lowercased())
+            knownNames.insert(item.fileName.lowercased())
+        }
         pendingLock.unlock()
         guard !batch.isEmpty else { return }
         items.append(contentsOf: batch)
@@ -68,35 +82,161 @@ final class FileShelfStore {
         if notifyUI { onChange?() }
     }
 
-    /// 收納拖入的檔案：背景複製進暫存目錄（同名自動加序號），完成後回主執行緒更新清單。
+    // MARK: - 檔名與 URL 工具
+
+    /// Finder Cmd+C 常給 File Reference URL（file:///.file/id=...），
+    /// standardizedFileURL 不會還原真實路徑 → 必須先轉 filePathURL。
+    private static func resolveFileURL(_ url: URL) -> URL {
+        let ns = url as NSURL
+        if ns.isFileReferenceURL(), let real = ns.filePathURL { return real.standardizedFileURL }
+        return url.standardizedFileURL
+    }
+
+    /// 讀取剪貼板檔案 URL，含 NSFilenamesPboardType 兜底與去重。
+    private static func readFileURLs(from pb: NSPasteboard) -> [URL] {
+        var urls: [URL] = []
+        if let objects = pb.readObjects(forClasses: [NSURL.self],
+                                        options: [.urlReadingFileURLsOnly: true]) as? [URL] {
+            urls = objects.map { resolveFileURL($0) }
+        }
+        if urls.isEmpty,
+           let paths = pb.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String] {
+            urls = paths.map { URL(fileURLWithPath: $0).standardizedFileURL }
+        }
+        var seen: Set<String> = []
+        return urls.filter { seen.insert($0.path).inserted }
+    }
+
+    private static func sanitizeFileName(_ raw: String, fallback: String = "Untitled") -> String {
+        var s = raw
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        s = String(s.unicodeScalars.filter {
+            !CharacterSet.controlCharacters.contains($0)
+        })
+        s = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.first == "." { s.removeFirst() }
+        while s.last == "." { s.removeLast() }
+        s = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? fallback : s
+    }
+
+    /// 執行緒安全的唯一檔名分配；分配後立即 reservation，避免背景拷貝與主執行緒寫入撞名。
+    private func reserveUniqueFileName(desiredRawName: String,
+                                       excludingPath: String? = nil) -> String {
+        let cleaned = Self.sanitizeFileName(desiredRawName)
+        let ns = cleaned as NSString
+        let ext = ns.pathExtension
+        let rawStem = ns.deletingPathExtension
+        let stem = rawStem.isEmpty ? cleaned : rawStem
+
+        pendingLock.lock()
+        let reserved = reservedNames
+        let known = knownNames
+        pendingLock.unlock()
+
+        let excluded = excludingPath?.lowercased()
+        func isTaken(_ candidate: String) -> Bool {
+            let lower = candidate.lowercased()
+            if reserved.contains(lower) { return true }
+            if known.contains(lower) {
+                let path = directory.appendingPathComponent(candidate).standardizedFileURL.path.lowercased()
+                if path != excluded { return true }
+            }
+            let url = directory.appendingPathComponent(candidate)
+            if FileManager.default.fileExists(atPath: url.path) {
+                if url.standardizedFileURL.path.lowercased() != excluded { return true }
+            }
+            return false
+        }
+
+        var candidate = cleaned
+        var counter = 2
+        while isTaken(candidate) {
+            candidate = ext.isEmpty ? "\(stem)-\(counter)" : "\(stem)-\(counter).\(ext)"
+            counter += 1
+        }
+        pendingLock.lock()
+        reservedNames.insert(candidate.lowercased())
+        pendingLock.unlock()
+        return candidate
+    }
+
+    private func releaseReservedName(_ name: String) {
+        pendingLock.lock()
+        reservedNames.remove(name.lowercased())
+        pendingLock.unlock()
+    }
+
+    // MARK: - 舊資料遷移
+
+    /// 把歷史遺留的 UUID 前綴檔名一次性搬成與顯示名一致；失敗條目保留不丟資料。
+    private func migrateLegacyItemsIfNeeded() {
+        var changed = false
+        for (idx, item) in items.enumerated() where item.fileName != item.displayName {
+            let oldURL = url(for: item)
+            guard FileManager.default.fileExists(atPath: oldURL.path) else { continue }
+            let finalName = reserveUniqueFileName(desiredRawName: item.displayName,
+                                                  excludingPath: oldURL.path)
+            let newURL = directory.appendingPathComponent(finalName)
+            if oldURL.standardizedFileURL.path == newURL.standardizedFileURL.path {
+                releaseReservedName(finalName)
+                continue
+            }
+            do {
+                if oldURL.standardizedFileURL.path.lowercased() == newURL.standardizedFileURL.path.lowercased() {
+                    // 大小寫兩階段搬移，避免 APFS 不分大小寫卷宗上失敗
+                    let temp = directory.appendingPathComponent(".migrate_\(UUID().uuidString)")
+                    try FileManager.default.moveItem(at: oldURL, to: temp)
+                    try FileManager.default.moveItem(at: temp, to: newURL)
+                } else {
+                    try FileManager.default.moveItem(at: oldURL, to: newURL)
+                }
+                items[idx] = Item(fileName: finalName, displayName: finalName, addedAt: item.addedAt)
+                pendingLock.lock()
+                reservedNames.remove(finalName.lowercased())
+                knownNames.remove(item.fileName.lowercased())
+                knownNames.insert(finalName.lowercased())
+                pendingLock.unlock()
+                changed = true
+            } catch {
+                releaseReservedName(finalName)
+                NSLog("QuickNote: 舊檔名遷移失敗 \(item.fileName)：\(error.localizedDescription)")
+            }
+        }
+        if changed { persist() }
+    }
+
+    // MARK: - 收納
+
+    /// 收納拖入 / 貼上的檔案；allowFromSelf = true 時容許在工作區內自我複製出 -2 副本。
     /// 回傳值 = 「已受理的來源數」（拷貝非同步完成；呼叫端僅用作布林判斷）。
     @discardableResult
-    func add(urls: [URL]) -> [Item] {
+    func add(urls: [URL], allowFromSelf: Bool = false) -> [Item] {
         let dirPath = directory.standardizedFileURL.path
-        // 過濾：不存在 / 已位於暫存目錄內（補路徑分隔符，防 ShelfBackup 這類同名前綴誤殺）
-        let sources = urls.filter {
+        let sources = urls.map { Self.resolveFileURL($0) }.filter {
             let p = $0.standardizedFileURL.path
-            return FileManager.default.fileExists(atPath: p)
-                && p != dirPath && !p.hasPrefix(dirPath + "/")
+            guard FileManager.default.fileExists(atPath: p), p != dirPath else { return false }
+            if allowFromSelf { return true }
+            return !p.hasPrefix(dirPath + "/")
         }
         guard !sources.isEmpty else { return [] }
         let dir = directory
         ioQueue.async { [weak self] in
+            guard let self else { return }
             var added: [Item] = []
             for src in sources {
                 let original = src.lastPathComponent
-                var destName = "\(UUID().uuidString.prefix(8))_\(original)"
-                while FileManager.default.fileExists(atPath: dir.appendingPathComponent(destName).path) {
-                    destName = "\(UUID().uuidString.prefix(8))_\(original)"
-                }
+                let destName = self.reserveUniqueFileName(desiredRawName: original)
                 do {
                     try FileManager.default.copyItem(at: src, to: dir.appendingPathComponent(destName))
-                    added.append(Item(fileName: destName, displayName: original, addedAt: Date()))
+                    added.append(Item(fileName: destName, displayName: destName, addedAt: Date()))
                 } catch {
+                    self.releaseReservedName(destName)
                     NSLog("QuickNote: 收納檔案失敗 \(original)：\(error.localizedDescription)")
                 }
             }
-            guard !added.isEmpty, let self else { return }
+            guard !added.isEmpty else { return }
             self.pendingLock.lock()
             self.pendingAdded.append(contentsOf: added)
             self.pendingLock.unlock()
@@ -104,46 +244,43 @@ final class FileShelfStore {
                 self?.drainPendingAdded(notifyUI: true)
             }
         }
-        // 受理即回傳佔位（呼叫端只檢查 isEmpty；真正條目於拷貝完成後上屏）
-        return sources.map { Item(fileName: "", displayName: $0.lastPathComponent, addedAt: Date()) }
+        return sources.map { Item(fileName: "", displayName: Self.sanitizeFileName($0.lastPathComponent),
+                                  addedAt: Date()) }
     }
 
-    /// 直接收納一段資料（剪貼板上的 PDF / 圖片），存成新檔案
+    /// 直接收納一段資料（剪貼板上的 PDF / 圖片 / 純文字），存成新檔案。
     @discardableResult
     func addData(_ data: Data, fileExtension ext: String, displayName: String) -> Item? {
-        // 清洗顯示名（/ 與 : 會破壞路徑；控制字符一并去除）；確保副檔名存在
-        var name = displayName
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: ":", with: "_")
-            .filter { !$0.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) }
+        var name = Self.sanitizeFileName(displayName)
         if !ext.isEmpty, (name as NSString).pathExtension.lowercased() != ext.lowercased() {
             name += ".\(ext)"
         }
-        var destName = "\(UUID().uuidString.prefix(8))_\(name)"
-        while FileManager.default.fileExists(atPath: directory.appendingPathComponent(destName).path) {
-            destName = "\(UUID().uuidString.prefix(8))_\(name)"
-        }
+        let destName = reserveUniqueFileName(desiredRawName: name)
         let dest = directory.appendingPathComponent(destName)
         do {
             try data.write(to: dest, options: .atomic)
-            let item = Item(fileName: destName, displayName: name, addedAt: Date())
+            let item = Item(fileName: destName, displayName: destName, addedAt: Date())
+            pendingLock.lock()
+            reservedNames.remove(destName.lowercased())
+            knownNames.insert(destName.lowercased())
+            pendingLock.unlock()
             items.append(item)
             persist(); onChange?()
             return item
         } catch {
+            releaseReservedName(destName)
             NSLog("QuickNote: 寫入剪貼板資料失敗：\(error.localizedDescription)")
             return nil
         }
     }
 
-    /// 從剪貼板收納：檔案 URL 優先；其次 PDF / PNG / TIFF 圖片資料。
+    /// 從剪貼板收納：檔案 URL 優先；其次 PDF / PNG / TIFF / 任意 NSImage；最後純文字。
     /// ignoringText = false 時，若剪貼板同時有純文字則不搶（讓文字照常貼進編輯器）。
     func addFromPasteboard(_ pb: NSPasteboard = .general, ignoringText: Bool = false) -> Bool {
-        // 1. Finder 複製的檔案
-        if let urls = pb.readObjects(forClasses: [NSURL.self],
-                                     options: [.urlReadingFileURLsOnly: true]) as? [URL],
-           !urls.isEmpty {
-            return !add(urls: urls).isEmpty   // 全部被過濾（失效路徑/自目錄）→ 放行按鍵
+        // 1. Finder / 其他 App 複製的檔案（含 File Reference URL 與 NSFilenamesPboardType）
+        let urls = Self.readFileURLs(from: pb)
+        if !urls.isEmpty {
+            return !add(urls: urls, allowFromSelf: ignoringText).isEmpty
         }
         // 2. 純文字共存時尊重文字貼上（除非明確要求收納）
         if !ignoringText && pb.string(forType: .string) != nil { return false }
@@ -158,12 +295,19 @@ final class FileShelfStore {
             return addData(pdf, fileExtension: "pdf",
                            displayName: "\(prefix)\(stamp).pdf") != nil
         }
-        // 4. 圖片資料（截圖、瀏覽器複製圖片）
+        // 4. 圖片資料：PNG → TIFF → NSImage（JPEG / WebP / HEIC 等）
         if let png = pb.data(forType: .png) {
             return addData(png, fileExtension: "png",
                            displayName: "\(prefix)\(stamp).png") != nil
         }
         if let tiff = pb.data(forType: .tiff),
+           let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            return addData(png, fileExtension: "png",
+                           displayName: "\(prefix)\(stamp).png") != nil
+        }
+        if let image = NSImage(pasteboard: pb),
+           let tiff = image.tiffRepresentation,
            let rep = NSBitmapImageRep(data: tiff),
            let png = rep.representation(using: .png, properties: [:]) {
             return addData(png, fileExtension: "png",
@@ -178,8 +322,8 @@ final class FileShelfStore {
         return false
     }
 
-    /// 移入廢紙簍；檔案已不存在（被使用者在 Finder 手動刪除）視為清理成功，
-    /// 避免條目永遠殘留成「幽靈檔案」。
+    // MARK: - 移出與重命名
+
     private func trashIfExists(at u: URL) -> Bool {
         if !FileManager.default.fileExists(atPath: u.path) { return true }
         do {
@@ -193,13 +337,8 @@ final class FileShelfStore {
         }
     }
 
-    /// 移出工作區（暫存副本送入廢紙簍，不影響使用者原始檔案）
-    func remove(_ item: Item) {
-        remove([item])
-    }
+    func remove(_ item: Item) { remove([item]) }
 
-    /// 批量移除：逐項嘗試，成功（或已不存在）的條目一併移除；
-    /// 全程只執行 1 次 persist + onChange（多選刪除不再 N 次 reload）。
     func remove(_ targets: [Item]) {
         var removed: Set<Item> = []
         for item in targets where trashIfExists(at: url(for: item)) {
@@ -207,11 +346,12 @@ final class FileShelfStore {
         }
         guard !removed.isEmpty else { return }
         items.removeAll { removed.contains($0) }
+        pendingLock.lock()
+        for item in removed { knownNames.remove(item.fileName.lowercased()) }
+        pendingLock.unlock()
         persist(); onChange?()
     }
 
-    /// 一鍵清空工作區：暫存副本移入系統廢紙簍（可救回）。
-    /// 成功的條目立即移除；真正失敗（如被佔用）的保留在清單，回傳是否全數成功。
     @discardableResult
     func clearToTrash() -> Bool {
         remove(items)
@@ -225,69 +365,40 @@ final class FileShelfStore {
     }
 
     /// Finder 式原地重命名：清洗檔名、自動遞增避重名、重命名磁碟實體檔並更新持久化清單。
-    /// 回傳更新後的 Item；輸入清洗後為空或搬移失敗回傳 nil（呼叫端據此還原舊名）。
     @discardableResult
     func rename(_ item: Item, to rawNewName: String) -> Item? {
         drainPendingAdded(notifyUI: false)
         guard let idx = items.firstIndex(of: item) else { return nil }
-
-        var cleaned = rawNewName
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .filter { !$0.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) }
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        // 防止建立隱藏檔（.開頭）或無效結尾句點
-        while cleaned.first == "." { cleaned.removeFirst() }
-        while cleaned.last == "." { cleaned.removeLast() }
-        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = Self.sanitizeFileName(rawNewName)
         guard !cleaned.isEmpty else { return nil }
-        if cleaned == item.displayName { return item }   // 名稱未變更：零磁碟 IO
-
-        let nsCleaned = cleaned as NSString
-        let ext = nsCleaned.pathExtension
-        let rawStem = nsCleaned.deletingPathExtension
-        let stem = rawStem.isEmpty ? cleaned : rawStem
+        if cleaned == item.displayName { return item }
 
         let oldURL = url(for: item)
-        let oldStdPath = oldURL.standardizedFileURL.path.lowercased()
-
-        func hasCollision(_ candidate: String) -> Bool {
-            let itemConflict = items.enumerated().contains { offset, existing in
-                offset != idx && existing.displayName.caseInsensitiveCompare(candidate) == .orderedSame
-            }
-            if itemConflict { return true }
-            let candidateURL = directory.appendingPathComponent(candidate)
-            if candidateURL.standardizedFileURL.path.lowercased() == oldStdPath {
-                return false   // 自身檔案（純大小寫調整）不算外部衝突
-            }
-            return FileManager.default.fileExists(atPath: candidateURL.path)
-        }
-
-        var finalName = cleaned
-        var counter = 2
-        while hasCollision(finalName) {
-            finalName = ext.isEmpty ? "\(stem)-\(counter)" : "\(stem)-\(counter).\(ext)"
-            counter += 1
-        }
-
+        let finalName = reserveUniqueFileName(desiredRawName: cleaned,
+                                              excludingPath: oldURL.path)
         let newURL = directory.appendingPathComponent(finalName)
         do {
             if oldURL.standardizedFileURL.path != newURL.standardizedFileURL.path {
-                if oldStdPath == newURL.standardizedFileURL.path.lowercased() {
-                    // APFS 不分大小寫卷宗的純大小寫改名：兩階段暫存搬移保證成功
-                    let tempURL = directory.appendingPathComponent(".rename_\(UUID().uuidString)")
-                    try FileManager.default.moveItem(at: oldURL, to: tempURL)
-                    try FileManager.default.moveItem(at: tempURL, to: newURL)
+                if oldURL.standardizedFileURL.path.lowercased() == newURL.standardizedFileURL.path.lowercased() {
+                    let temp = directory.appendingPathComponent(".rename_\(UUID().uuidString)")
+                    try FileManager.default.moveItem(at: oldURL, to: temp)
+                    try FileManager.default.moveItem(at: temp, to: newURL)
                 } else {
                     try FileManager.default.moveItem(at: oldURL, to: newURL)
                 }
             }
             let updated = Item(fileName: finalName, displayName: finalName, addedAt: item.addedAt)
             items[idx] = updated
+            pendingLock.lock()
+            reservedNames.remove(finalName.lowercased())
+            knownNames.remove(item.fileName.lowercased())
+            knownNames.insert(finalName.lowercased())
+            pendingLock.unlock()
             persist()
             onChange?()
             return updated
         } catch {
+            releaseReservedName(finalName)
             NSLog("QuickNote: 重命名檔案失敗 \(item.displayName) -> \(finalName)：\(error.localizedDescription)")
             return nil
         }

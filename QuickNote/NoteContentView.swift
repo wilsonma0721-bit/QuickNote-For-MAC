@@ -216,7 +216,7 @@ final class NoteContentView: NSView {
     }
 
     private func makeIconButton(symbol: String, tip: String, action: Selector) -> NSButton {
-        let b = NSButton(title: "", target: self, action: action)
+        let b = PanelIconButton(title: "", target: self, action: action)
         b.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
         b.imagePosition = .imageOnly
         b.isBordered = false
@@ -564,6 +564,12 @@ final class NoteContentView: NSView {
         }
     }
 
+    /// 供 FloatingPanel 硬體鍵碼路由：複製工作區選中檔案到剪貼板
+    func copySelectedShelfFiles() { shelfView.copySelected() }
+
+    /// 供 FloatingPanel 硬體鍵碼路由：全選工作區列表
+    func selectAllShelfFiles() { shelfView.selectAllRows() }
+
     @objc private func pasteIntoShelf() {
         // 存儲層已內置：檔案 URL → PDF → 圖片 → 純文字落盤 .txt 的完整優先級
         _ = FileShelfStore.shared.addFromPasteboard(.general, ignoringText: true)
@@ -795,6 +801,11 @@ extension NoteContentView: NSTextViewDelegate {
 /// 標題文字：視覺保留、點擊穿透
 final class PassthroughLabel: NSTextField {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// nonactivatingPanel 未聚焦時，工具列/工作區圖示按鈕首擊即生效
+private final class PanelIconButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 // MARK: - 透明度滑桿（Hover 顯示百分比；雙擊恢復預設，無額外按鈕）

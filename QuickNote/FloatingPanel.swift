@@ -51,21 +51,20 @@ final class FloatingPanel: NSPanel {
     // MARK: - Cmd+= / Cmd+- / Cmd+0 縮放、Cmd+V 智慧貼上
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // 只取四個核心修飾鍵，Caps Lock / Fn / 輸入法旗標不會干擾比對
+        let coreMods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         // 焦點在查找條或任何行內輸入框（如工作區原地重命名 field editor）→ 放行給文字編輯
         if focusIsInActiveFieldEditor() {
             return super.performKeyEquivalent(with: event)
         }
         // LSUIElement + nonactivatingPanel：NSApp 未激活時主選單 key equivalent
-        // 不可靠（⇧ 大寫字符 / 輸入法匹配失敗）→ 以硬體 keyCode + carbonModifiers
-        // 精準比對使用者設定，直接派發給 NoteContentView（不經響應鏈 target=nil）
-        if dispatchPanelAction(for: event, flags: flags) {
+        // 不可靠 → 以硬體 keyCode + coreMods 直接派發給 NoteContentView
+        if dispatchPanelAction(for: event, flags: coreMods) {
             return true
         }
-        // ⌘= / ⌘- / ⌘0：硬體 keyCode 精準比對（含小鍵盤），
-        // 中英文輸入法下 charactersIgnoringModifiers 可能被組字干擾 → 一律不看字元
+        // ⌘= / ⌘- / ⌘0：硬體 keyCode 精準比對（含小鍵盤）
         let key = Int(event.keyCode)
-        if flags == .command || flags == [.command, .shift] {
+        if coreMods == .command || coreMods == [.command, .shift] {
             if key == kVK_ANSI_Equal || key == kVK_ANSI_KeypadPlus {
                 scalePanel(by: 1.15)
                 return true
@@ -75,19 +74,44 @@ final class FloatingPanel: NSPanel {
                 return true
             }
         }
-        if flags == .command {
+        if coreMods == .command {
             if key == kVK_ANSI_0 || key == kVK_ANSI_Keypad0 {
                 resetPanelSize()
                 return true
             }
-            if let chars = event.charactersIgnoringModifiers, chars == "v" {
+            if isFocusInFileShelf() {
+                // 列表焦點：硬體鍵碼直接派發，不依賴主選單與字元
+                switch key {
+                case kVK_ANSI_C:
+                    noteContentView()?.copySelectedShelfFiles()
+                    return true
+                case kVK_ANSI_V:
+                    _ = FileShelfStore.shared.addFromPasteboard(.general, ignoringText: true)
+                    return true
+                case kVK_ANSI_A:
+                    noteContentView()?.selectAllShelfFiles()
+                    return true
+                default:
+                    break
+                }
+            } else if key == kVK_ANSI_V {
                 // 剪貼板是檔案/PDF/圖片 → 收進工作區；純文字 → 放行貼進編輯器
-                if FileShelfStore.shared.addFromPasteboard(ignoringText: false) {
+                if FileShelfStore.shared.addFromPasteboard(.general, ignoringText: false) {
                     return true
                 }
             }
         }
         return super.performKeyEquivalent(with: event)
+    }
+
+    /// 第一響應者是否位於 FileShelfView（已排除 field editor，不會誤攔重命名輸入）
+    private func isFocusInFileShelf() -> Bool {
+        var cur = firstResponder as? NSView
+        while let c = cur {
+            if c is FileShelfView { return true }
+            cur = c.superview
+        }
+        return false
     }
 
     /// 硬體層派發：查找 / 匯出 PDF / 匯出 Markdown（⌘↩）

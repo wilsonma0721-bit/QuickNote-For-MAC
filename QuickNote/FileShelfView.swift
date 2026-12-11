@@ -415,12 +415,19 @@ final class FileShelfView: NSView {
     }
 
     /// Cmd+C：選中檔案以檔案 URL 寫入剪貼板（可貼到 Finder / 桌面 / 其他 App）
-    private func copySelected() {
-        let urls = selectedURLs()
+    func copySelected() {
+        let urls = selectedURLs().filter {
+            FileManager.default.fileExists(atPath: $0.path)
+        }.map { $0.standardizedFileURL }
         guard !urls.isEmpty else { return }
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.writeObjects(urls as [NSURL])
+    }
+
+    /// 供面板 Cmd+A 轉發：全選列表列
+    func selectAllRows() {
+        tableView.selectAll(nil)
     }
 
     /// 目前選中檔案的 URL（按列表順序）
@@ -447,6 +454,15 @@ final class FileShelfView: NSView {
         if let item = displayItems[safe: tableView.clickedRow] {
             NSWorkspace.shared.open(store.url(for: item))
         }
+    }
+
+    @objc private func menuCopy() {
+        // 右鍵落在選中列 → 複製全部選中；否則先選中該列再複製
+        if !tableView.selectedRowIndexes.contains(tableView.clickedRow) {
+            tableView.selectRowIndexes(IndexSet(integer: tableView.clickedRow),
+                                       byExtendingSelection: false)
+        }
+        copySelected()
     }
 
     @objc private func menuReveal() {
@@ -735,6 +751,9 @@ extension FileShelfView: NSMenuDelegate {
         let reveal = menu.addItem(withTitle: L10n.contextReveal,
                                   action: #selector(menuReveal), keyEquivalent: "")
         reveal.target = self
+        let copy = menu.addItem(withTitle: L10n.menuCopy,
+                                action: #selector(menuCopy), keyEquivalent: "")
+        copy.target = self
         menu.addItem(.separator())
         let remove = menu.addItem(withTitle: L10n.contextTrash,
                                   action: #selector(menuRemove), keyEquivalent: "")
@@ -1039,16 +1058,18 @@ private final class ShelfTableView: NSTableView {
     // MARK: 鍵盤事件
 
     override func keyDown(with event: NSEvent) {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // 只取核心修飾鍵；Caps Lock / 輸入法不會干擾 Cmd 判斷
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if flags == .command {
-            if let chars = event.charactersIgnoringModifiers {
-                if chars == "c" { onCopySelected?(); return }
-                if chars == "v" { onPasteFiles?(); return }
-                if chars == "o" && !selectedRowIndexes.isEmpty { onOpenSelected?(); return }
-            }
-            if Int(event.keyCode) == kVK_DownArrow && !selectedRowIndexes.isEmpty {
+            switch Int(event.keyCode) {
+            case kVK_ANSI_C: onCopySelected?(); return
+            case kVK_ANSI_V: onPasteFiles?(); return
+            case kVK_ANSI_A: selectAll(nil); return
+            case kVK_ANSI_O where !selectedRowIndexes.isEmpty: onOpenSelected?(); return
+            case kVK_DownArrow where !selectedRowIndexes.isEmpty:
                 onOpenSelected?()   // Finder 慣例：⌘↓ 開啟檔案
                 return
+            default: break
             }
         }
 
