@@ -145,6 +145,13 @@ final class L10n {
         case updaterCannotUpdateMessage
         case updaterDownloadingTitle
         case updaterDownloadingMessage
+        case updaterConnecting
+        case updaterProgressKnown
+        case updaterProgressUnknown
+        case updaterStalled
+        case updaterTimeout
+        case updaterHTTPError
+        case updaterVerifyingMessage
         case updaterUnzipFailed
         case updaterValidationFailed
         case updaterVerifyingTitle
@@ -232,6 +239,13 @@ final class L10n {
             .updaterCannotUpdateMessage: "App 目前位於唯讀位置或 macOS 隔離暫存路徑（App Translation）。\n請先把 QuickNote 拖到「應用程式（Applications）」資料夾後再試。",
             .updaterDownloadingTitle: "正在下載更新 %@…",
             .updaterDownloadingMessage: "下載完成後將自動校驗並替換，App 會短暫重啟。",
+            .updaterConnecting: "正在連線到 GitHub，等待下載資料…",
+            .updaterProgressKnown: "%1$@ / %2$@（%3$@%） · %4$@/s",
+            .updaterProgressUnknown: "已下載 %1$@ · %2$@/s（總大小未知）",
+            .updaterStalled: "連線暫時沒有傳送資料；30 秒無回應後可重新嘗試。",
+            .updaterTimeout: "下載連線超時或持續沒有資料。請重新檢查更新，或打開發布頁下載；亦可檢查網絡代理設定。",
+            .updaterHTTPError: "GitHub 下載服務回傳 HTTP %@；請稍後重試或打開發布頁。",
+            .updaterVerifyingMessage: "正在解壓、校驗並安裝；請等待完成，勿退出 QuickNote。",
             .updaterUnzipFailed: "解壓縮失敗（ditto 退出碼 %ld）",
             .updaterValidationFailed: "更新包校驗失敗：Bundle ID 或版本號與預期不符，已中止安裝。",
             .updaterVerifyingTitle: "正在校驗與安裝…", .updaterUpdateFailedTitle: "更新失敗",
@@ -311,6 +325,13 @@ final class L10n {
             .updaterCannotUpdateMessage: "App 当前位于只读位置或 macOS 隔离暂存路径（App Translocation）。\n请先把 QuickNote 拖到「应用程序（Applications）」文件夹后再试。",
             .updaterDownloadingTitle: "正在下载更新 %@…",
             .updaterDownloadingMessage: "下载完成后将自动校验并替换，App 会短暂重启。",
+            .updaterConnecting: "正在连接 GitHub，等待下载数据…",
+            .updaterProgressKnown: "%1$@ / %2$@（%3$@%） · %4$@/s",
+            .updaterProgressUnknown: "已下载 %1$@ · %2$@/s（总大小未知）",
+            .updaterStalled: "连接暂时没有传输数据；30 秒无响应后可重新尝试。",
+            .updaterTimeout: "下载连接超时或持续没有数据。请重新检查更新，或打开发布页下载；也可检查网络代理设置。",
+            .updaterHTTPError: "GitHub 下载服务返回 HTTP %@；请稍后重试或打开发布页。",
+            .updaterVerifyingMessage: "正在解压、校验并安装；请等待完成，勿退出 QuickNote。",
             .updaterUnzipFailed: "解压失败（ditto 退出码 %ld）",
             .updaterValidationFailed: "更新包校验失败：Bundle ID 或版本号与预期不符，已中止安装。",
             .updaterVerifyingTitle: "正在校验与安装…", .updaterUpdateFailedTitle: "更新失败",
@@ -390,6 +411,13 @@ final class L10n {
             .updaterCannotUpdateMessage: "QuickNote is in a read-only location or macOS App Translocation.\nMove QuickNote to Applications and try again.",
             .updaterDownloadingTitle: "Downloading update %@…",
             .updaterDownloadingMessage: "The update will be verified and installed automatically. QuickNote will restart briefly.",
+            .updaterConnecting: "Connecting to GitHub, waiting for download data…",
+            .updaterProgressKnown: "%1$@ / %2$@ (%3$@%) · %4$@/s",
+            .updaterProgressUnknown: "%1$@ downloaded · %2$@/s (total size unknown)",
+            .updaterStalled: "No data received recently; after 30 seconds without a response you can retry.",
+            .updaterTimeout: "The download timed out or stopped receiving data. Check for updates again or download from the releases page. Also check your network proxy settings.",
+            .updaterHTTPError: "GitHub download service returned HTTP %@. Retry later or open the releases page.",
+            .updaterVerifyingMessage: "Extracting, verifying and installing. Please wait and do not quit QuickNote.",
             .updaterUnzipFailed: "Extraction failed (ditto exit code %ld)",
             .updaterValidationFailed: "Update package validation failed: bundle ID or version did not match; installation aborted.",
             .updaterVerifyingTitle: "Verifying and installing…", .updaterUpdateFailedTitle: "Update Failed",
@@ -505,6 +533,13 @@ final class L10n {
             .updaterCannotUpdateMessage: "QuickNote が読み取り専用の場所、または macOS の隔離フォルダ（App Translocation）にあります。\nQuickNote を「アプリケーション」フォルダに移動してからもう一度お試しください。",
             .updaterDownloadingTitle: "更新 %@ をダウンロード中…",
             .updaterDownloadingMessage: "ダウンロード後に自動で検証・置換します。App は一時的に再起動します。",
+            .updaterConnecting: "GitHub に接続中、ダウンロードデータを待っています…",
+            .updaterProgressKnown: "%1$@ / %2$@（%3$@%） · %4$@/s",
+            .updaterProgressUnknown: "%1$@ ダウンロード済み · %2$@/s（合計サイズ不明）",
+            .updaterStalled: "しばらくデータを受信していません。30 秒応答がない場合は再試行できます。",
+            .updaterTimeout: "ダウンロードがタイムアウトしたか、データの受信が停止しました。更新を再確認するかリリースページから取得してください。ネットワークのプロキシ設定も確認してください。",
+            .updaterHTTPError: "GitHub のダウンロードサービスが HTTP %@ を返しました。後で再試行するかリリースページを開いてください。",
+            .updaterVerifyingMessage: "展開、検証、インストール中です。完了まで QuickNote を終了しないでください。",
             .updaterUnzipFailed: "展開に失敗しました（ditto 終了コード %ld）",
             .updaterValidationFailed: "更新パッケージの検証に失敗しました：Bundle ID またはバージョンが一致しません。インストールを中止しました。",
             .updaterVerifyingTitle: "検証とインストール中…",
@@ -626,6 +661,13 @@ final class L10n {
             .updaterCannotUpdateMessage: "QuickNote가 읽기 전용 위치 또는 macOS 격리 폴더(App Translocation)에 있습니다.\nQuickNote를 「응용 프로그램」 폴더로 이동한 뒤 다시 시도하세요.",
             .updaterDownloadingTitle: "업데이트 %@ 다운로드 중…",
             .updaterDownloadingMessage: "다운로드 후 자동으로 검증하고 교체합니다. 앱이 잠시 다시 시작됩니다.",
+            .updaterConnecting: "GitHub에 연결하여 다운로드 데이터를 기다리는 중…",
+            .updaterProgressKnown: "%1$@ / %2$@(%3$@%) · %4$@/s",
+            .updaterProgressUnknown: "%1$@ 다운로드됨 · %2$@/s(전체 크기 알 수 없음)",
+            .updaterStalled: "최근 데이터를 받지 못했습니다. 30초 동안 응답이 없으면 다시 시도할 수 있습니다.",
+            .updaterTimeout: "다운로드 시간이 초과되었거나 데이터 수신이 중단되었습니다. 업데이트를 다시 확인하거나 릴리스 페이지에서 다운로드하세요. 네트워크 프록시 설정도 확인하세요.",
+            .updaterHTTPError: "GitHub 다운로드 서비스가 HTTP %@를 반환했습니다. 나중에 다시 시도하거나 릴리스 페이지를 여세요.",
+            .updaterVerifyingMessage: "압축 해제, 검증 및 설치 중입니다. 완료될 때까지 QuickNote를 종료하지 마세요.",
             .updaterUnzipFailed: "압축 해제 실패(ditto 종료 코드 %ld)",
             .updaterValidationFailed: "업데이트 패키지 검증 실패: Bundle ID 또는 버전이 일치하지 않아 설치를 중단했습니다.",
             .updaterVerifyingTitle: "검증 및 설치 중…",
@@ -857,6 +899,17 @@ final class L10n {
         format(string(.updaterDownloadingTitle), version)
     }
     static var updaterDownloadingMessage: String { string(.updaterDownloadingMessage) }
+    static var updaterConnecting: String { string(.updaterConnecting) }
+    static func updaterProgressKnown(written: String, total: String, percent: Int, speed: String) -> String {
+        format(string(.updaterProgressKnown), written, total, String(percent), speed)
+    }
+    static func updaterProgressUnknown(written: String, speed: String) -> String {
+        format(string(.updaterProgressUnknown), written, speed)
+    }
+    static var updaterStalled: String { string(.updaterStalled) }
+    static var updaterTimeout: String { string(.updaterTimeout) }
+    static func updaterHTTPError(_ code: Int) -> String { format(string(.updaterHTTPError), String(code)) }
+    static var updaterVerifyingMessage: String { string(.updaterVerifyingMessage) }
     static func updaterUnzipFailed(code: Int32) -> String {
         String(format: string(.updaterUnzipFailed), code)
     }

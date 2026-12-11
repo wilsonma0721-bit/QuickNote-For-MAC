@@ -8,9 +8,9 @@
 //  ・SemVer 比對 CFBundleShortVersionString；啟動靜默檢查（每天最多自動彈窗一次、
 //    支持跳過此版本）；checkForUpdates(manual:) 供選單「檢查更新…」手動觸發
 //  ・替換前檢查只讀目錄 / App Translocation → 提示移至「應用程式」＋打開發布頁降級
-//  ・URLSession 下載 .zip 到臨時目錄（NSAlert 內嵌進度條）→ /usr/bin/ditto -x -k 解壓
-//    → 校驗 BundleIdentifier 與版本號 → FileManager.replaceItemAt 原子替換
-//    → /bin/sh 延遲 0.5s open -n 重啟新版 → NSApp.terminate 退出舊進程
+//  ・URLSession 非模態下載進度視窗（大小 / 速度 / 停滯 watchdog）→ 背景 ditto 解壓
+//    → 校驗 HTTP、檔案大小、BundleIdentifier 與版本號 → 原子替換
+//    → /bin/sh 等待舊 PID 完全退出後 open -n 重啟新版
 //
 
 import AppKit
@@ -40,15 +40,48 @@ final class AppUpdater: NSObject {
     }
 
     struct ReleaseInfo {
-        let version: String       // tag 去 v 前綴
-        let notes: String         // body 更新日誌
-        let zipURL: URL           // .zip asset 下載地址
+        let version: String
+        let notes: String
+        let zipURL: URL
+        var zipSize: Int64? = nil // GitHub asset size: Content-Length 缺失時的可靠兜底
+    }
+
+    /// 純數據狀態，與視窗分離，方便隔離測試未知大小、速度及停滯情況。
+    struct DownloadProgressState {
+        var bytesWritten: Int64 = 0
+        var expectedBytes: Int64 = 0
+        var startedAt: TimeInterval = 0
+        var lastDataAt: TimeInterval = 0
+
+        var fraction: Double? {
+            guard expectedBytes > 0 else { return nil }
+            return min(1, max(0, Double(bytesWritten) / Double(expectedBytes)))
+        }
+
+        mutating func record(total: Int64, expected: Int64, now: TimeInterval) {
+            if total > bytesWritten { lastDataAt = now }
+            bytesWritten = max(bytesWritten, total)
+            if expected > 0 { expectedBytes = expected }
+        }
+
+        func speed(at now: TimeInterval) -> Double {
+            Double(bytesWritten) / max(1, now - startedAt)
+        }
+
+        func idleSeconds(at now: TimeInterval) -> TimeInterval {
+            max(0, now - lastDataAt)
+        }
     }
 
     private var isChecking = false
     private var downloadTask: URLSessionDownloadTask?
+    private var downloadSession: URLSession?
     private var progressAlert: NSAlert?
     private var progressView: NSProgressIndicator?
+    private var progressLabel: NSTextField?
+    private var progressTimer: Timer?
+    private var progressState = DownloadProgressState()
+    private var isInstalling = false
     private var pendingRelease: ReleaseInfo?
 
     // MARK: - 版本工具
@@ -85,7 +118,7 @@ final class AppUpdater: NSObject {
 
     /// manual = true：選單「檢查更新…」；已是最新 / 出錯都彈窗告知
     func checkForUpdates(manual: Bool) {
-        guard !isChecking else { return }
+        guard !isChecking, pendingRelease == nil else { return }
         guard Config.isConfigured, let api = Config.apiURL else {
             if manual {
                 showAlert(title: L10n.updaterNotConfiguredTitle,
@@ -98,7 +131,8 @@ final class AppUpdater: NSObject {
 
         var req = URLRequest(url: api, timeoutInterval: 15)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        URLSession.shared.dataTask(with: req) { [weak self] data, _, error in
+        req.setValue("QuickNote/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isChecking = false
@@ -106,6 +140,14 @@ final class AppUpdater: NSObject {
                     if manual {
                         self.showAlert(title: L10n.updaterCheckFailedTitle,
                                        message: error.localizedDescription, style: .warning)
+                    }
+                    return
+                }
+                if let http = response as? HTTPURLResponse,
+                   !(200..<300).contains(http.statusCode) {
+                    if manual {
+                        self.showAlert(title: L10n.updaterCheckFailedTitle,
+                                       message: L10n.updaterHTTPError(http.statusCode), style: .warning)
                     }
                     return
                 }
@@ -122,11 +164,15 @@ final class AppUpdater: NSObject {
                 let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
                 let notes = (json["body"] as? String) ?? ""
                 let assets = (json["assets"] as? [[String: Any]]) ?? []
-                let zipURL = assets.compactMap { a -> URL? in
-                    guard let name = a["name"] as? String, name.hasSuffix(".zip"),
-                          let s = a["browser_download_url"] as? String else { return nil }
-                    return URL(string: s)
-                }.first
+                let zipAsset = assets.first { asset in
+                    guard let name = asset["name"] as? String,
+                          name.lowercased().hasSuffix(".zip"),
+                          let address = asset["browser_download_url"] as? String,
+                          let url = URL(string: address) else { return false }
+                    return url.scheme == "https"
+                }
+                let zipURL = (zipAsset?["browser_download_url"] as? String).flatMap(URL.init(string:))
+                let zipSize = (zipAsset?["size"] as? NSNumber)?.int64Value
 
                 guard Self.isNewer(version, than: Self.currentVersion) else {
                     if manual {
@@ -156,7 +202,8 @@ final class AppUpdater: NSObject {
                     }
                     return
                 }
-                self.promptUpdate(ReleaseInfo(version: version, notes: notes, zipURL: zipURL),
+                self.promptUpdate(ReleaseInfo(version: version, notes: notes, zipURL: zipURL,
+                                              zipSize: zipSize),
                                   manual: manual)
             }
         }.resume()
@@ -212,7 +259,8 @@ final class AppUpdater: NSObject {
 
     // MARK: - 下載與替換
 
-    private func beginUpdate(_ release: ReleaseInfo) {
+    // internal 供隔離回歸測試啟動下載；不啟動 AppDelegate 或讀寫筆記。
+    func beginUpdate(_ release: ReleaseInfo) {
         guard installationIsWritable() else {
             showAlert(title: L10n.updaterCannotUpdateTitle,
                       message: L10n.updaterCannotUpdateMessage,
@@ -221,108 +269,227 @@ final class AppUpdater: NSObject {
                       onExtra: { self.openReleasesPage() })
             return
         }
+        guard pendingRelease == nil else { return }
         pendingRelease = release
+        isInstalling = false
+        let now = ProcessInfo.processInfo.systemUptime
+        progressState = DownloadProgressState(expectedBytes: max(0, release.zipSize ?? 0),
+                                              startedAt: now, lastDataAt: now)
 
-        // 下載進度：NSAlert 內嵌不確定進度條（輕量、無額外視窗管理）
+        // 非模態視窗：runModal + main delegateQueue 可能餓死下載回呼。
         let alert = NSAlert()
         alert.messageText = L10n.updaterDownloadingTitle(release.version)
         alert.informativeText = L10n.updaterDownloadingMessage
-        let bar = NSProgressIndicator(frame: NSRect(x: 0, y: 0, width: 260, height: 16))
-        bar.isIndeterminate = false
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 76))
+        let bar = NSProgressIndicator(frame: NSRect(x: 0, y: 56, width: 340, height: 16))
+        bar.isIndeterminate = true
         bar.minValue = 0; bar.maxValue = 1; bar.doubleValue = 0
-        alert.accessoryView = bar
-        alert.addButton(withTitle: L10n.cancelButton)
+        bar.startAnimation(nil)
+        let label = NSTextField(wrappingLabelWithString: L10n.updaterConnecting)
+        label.frame = NSRect(x: 0, y: 0, width: 340, height: 48)
+        label.font = .systemFont(ofSize: 11)
+        label.textColor = .secondaryLabelColor
+        container.addSubview(bar)
+        container.addSubview(label)
+        alert.accessoryView = container
+        let cancel = alert.addButton(withTitle: L10n.cancelButton)
+        cancel.target = self
+        cancel.action = #selector(cancelDownload(_:))
         progressAlert = alert
         progressView = bar
+        progressLabel = label
+        alert.window.delegate = self
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.makeKeyAndOrderFront(nil)
 
-        let session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
-        let task = session.downloadTask(with: release.zipURL)
+        let configuration = Self.downloadConfiguration()
+        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
+        downloadSession = session
+        var request = URLRequest(url: release.zipURL)
+        request.setValue("QuickNote/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
+        let task = session.downloadTask(with: request)
         downloadTask = task
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            self?.refreshProgress()
+        }
+        progressTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
         task.resume()
+    }
 
-        if alert.runModal() == .alertFirstButtonReturn {
-            task.cancel()
-            cleanupDownload()
+    static func downloadConfiguration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 180
+        configuration.waitsForConnectivity = false
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return configuration // 尊重系統代理；不改動全局 VPN / 網絡設定。
+    }
+
+    @objc private func cancelDownload(_ sender: Any?) {
+        guard !isInstalling else { return }
+        cleanupDownload()
+    }
+
+    private func refreshProgress() {
+        guard pendingRelease != nil, !isInstalling else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let idle = progressState.idleSeconds(at: now)
+        // 獨立 UI watchdog：DNS / 代理建立連線也不會永久停在 0%。
+        if idle >= 30 || now - progressState.startedAt >= 180 {
+            failDownload(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut,
+                                 userInfo: [NSLocalizedDescriptionKey: L10n.updaterTimeout]))
+            return
+        }
+        if progressState.bytesWritten == 0 {
+            progressView?.isIndeterminate = true
+            progressView?.startAnimation(nil)
+            progressLabel?.stringValue = L10n.updaterConnecting
+        } else {
+            if let fraction = progressState.fraction {
+                progressView?.stopAnimation(nil)
+                progressView?.isIndeterminate = false
+                progressView?.doubleValue = fraction
+            } else {
+                progressView?.isIndeterminate = true
+                progressView?.startAnimation(nil)
+            }
+            let written = ByteCountFormatter.string(fromByteCount: progressState.bytesWritten, countStyle: .file)
+            let speed = ByteCountFormatter.string(fromByteCount: Int64(progressState.speed(at: now)), countStyle: .file)
+            if let fraction = progressState.fraction {
+                let expected = ByteCountFormatter.string(fromByteCount: progressState.expectedBytes, countStyle: .file)
+                progressLabel?.stringValue = L10n.updaterProgressKnown(written: written, total: expected,
+                                                                      percent: Int(fraction * 100), speed: speed)
+            } else {
+                progressLabel?.stringValue = L10n.updaterProgressUnknown(written: written, speed: speed)
+            }
+        }
+        if idle >= 10 {
+            progressLabel?.stringValue += "\n" + L10n.updaterStalled
         }
     }
 
     private func cleanupDownload() {
+        progressTimer?.invalidate()
+        progressTimer = nil
+        progressView?.stopAnimation(nil)
+        progressAlert?.window.delegate = nil
+        progressAlert?.window.orderOut(nil)
+        let session = downloadSession
+        // 清空身份後再取消，避免舊下載的取消/完成回呼關掉下一個視窗。
+        downloadSession = nil
         downloadTask = nil
         progressAlert = nil
         progressView = nil
+        progressLabel = nil
         pendingRelease = nil
+        isInstalling = false
+        session?.invalidateAndCancel()
+    }
+
+    private func failDownload(_ error: Error) {
+        cleanupDownload()
+        showAlert(title: L10n.updaterDownloadFailedTitle, message: error.localizedDescription,
+                  style: .warning, extraButton: L10n.updaterOpenReleasePage,
+                  onExtra: { self.openReleasesPage() })
     }
 
     private func finishDownload(tempURL: URL) {
-        guard let release = pendingRelease else { return }
-        // 移到可控臨時目錄（URLSession 的 temp 在回呼返回後即刪除）
+        guard let release = pendingRelease, !isInstalling else { return }
         let work = FileManager.default.temporaryDirectory
             .appendingPathComponent("QuickNoteUpdate-\(UUID().uuidString)")
+        let zip = work.appendingPathComponent("update.zip")
         do {
+            // URLSession 回呼返回前必須保存臨時檔案。
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-            let zip = work.appendingPathComponent("update.zip")
             try FileManager.default.moveItem(at: tempURL, to: zip)
-
-            progressAlert?.messageText = L10n.updaterVerifyingTitle
-            progressView?.isIndeterminate = true
-            progressView?.startAnimation(nil)
-
-            // /usr/bin/ditto -x -k 解壓（保留 bundle 結構與符號連結）
-            let extract = work.appendingPathComponent("extracted")
-            try FileManager.default.createDirectory(at: extract, withIntermediateDirectories: true)
-            let ditto = Process()
-            ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-            ditto.arguments = ["-x", "-k", zip.path, extract.path]
-            try ditto.run()
-            ditto.waitUntilExit()
-            guard ditto.terminationStatus == 0 else {
-                throw NSError(domain: "QuickNote.Updater", code: 1,
-                              userInfo: [NSLocalizedDescriptionKey: L10n.updaterUnzipFailed(code: ditto.terminationStatus)])
+            if let expected = release.zipSize, expected > 0 {
+                let actual = (try FileManager.default.attributesOfItem(atPath: zip.path)[.size] as? NSNumber)?.int64Value
+                guard actual == expected else {
+                    throw NSError(domain: "QuickNote.Updater", code: 2,
+                                  userInfo: [NSLocalizedDescriptionKey: L10n.updaterValidationFailed])
+                }
             }
-
-            // 定位解壓出的 .app 並校驗身份與版本
-            let apps = try FileManager.default.contentsOfDirectory(
-                at: extract, includingPropertiesForKeys: nil
-            ).filter { $0.pathExtension == "app" }
-            guard let newApp = apps.first,
-                  let bundle = Bundle(url: newApp),
-                  let bid = bundle.infoDictionary?["CFBundleIdentifier"] as? String,
-                  bid == Bundle.main.bundleIdentifier,
-                  let newVer = bundle.infoDictionary?["CFBundleShortVersionString"] as? String,
-                  newVer == release.version else {
-                throw NSError(domain: "QuickNote.Updater", code: 2,
-                              userInfo: [NSLocalizedDescriptionKey: L10n.updaterValidationFailed])
-            }
-
-            // 原子替換當前 bundle（Swift 簽名回傳替換後的最終 URL）
-            let finalURL = try FileManager.default.replaceItemAt(
-                Bundle.main.bundleURL, withItemAt: newApp,
-                backupItemName: nil, options: [.usingNewMetadataOnly])
-                ?? Bundle.main.bundleURL
-
-            // 先退出 beginUpdate 的 runModal 阻塞循環，再關窗；否則模態循環永不返回
-            NSApp.abortModal()
-            progressAlert?.window.orderOut(nil)
-            cleanupDownload()
-            try? FileManager.default.removeItem(at: work)
-
-            // 延遲 0.5s 重啟新版（等舊進程完全退出），再終止舊進程
-            let relaunch = Process()
-            relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
-            relaunch.arguments = ["-c", "sleep 0.5; /usr/bin/open -n \"\(finalURL.path)\""]
-            try relaunch.run()
-            NSApp.terminate(nil)
         } catch {
-            // 失敗同樣先 abortModal 退出外層 runModal，否則失敗彈窗關閉後 App 永久卡死
-            NSApp.abortModal()
-            progressAlert?.window.orderOut(nil)
-            cleanupDownload()
             try? FileManager.default.removeItem(at: work)
-            showAlert(title: L10n.updaterUpdateFailedTitle, message: error.localizedDescription,
-                      style: .warning,
-                      extraButton: L10n.updaterOpenReleasePage,
-                      onExtra: { self.openReleasesPage() })
+            failDownload(error)
+            return
         }
+
+        isInstalling = true
+        progressTimer?.invalidate()
+        progressTimer = nil
+        progressAlert?.buttons.first?.isEnabled = false
+        progressAlert?.messageText = L10n.updaterVerifyingTitle
+        progressLabel?.stringValue = L10n.updaterVerifyingMessage
+        progressView?.isIndeterminate = true
+        progressView?.startAnimation(nil)
+        let target = Bundle.main.bundleURL
+        let identifier = Bundle.main.bundleIdentifier ?? ""
+        // 解壓 / 驗證 / 替換放到工作佇列，AppKit 動畫及事件仍正常運作。
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result: Result<URL, Error> = Result {
+                let newApp = try Self.extractAndValidate(zip: zip, work: work,
+                                                        version: release.version, bundleID: identifier)
+                return try FileManager.default.replaceItemAt(
+                    target, withItemAt: newApp, backupItemName: nil,
+                    options: [.usingNewMetadataOnly]) ?? target
+            }
+            try? FileManager.default.removeItem(at: work)
+            DispatchQueue.main.async {
+                self.cleanupDownload()
+                switch result {
+                case .success(let finalURL):
+                    do {
+                        // 等舊 PID 退出再啟動，避免單實例保護拒絕新版；路徑以參數傳入，無 shell 注入。
+                        let relaunch = Process()
+                        relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
+                        relaunch.arguments = ["-c",
+                            "i=0; while /bin/kill -0 \"$1\" 2>/dev/null; do i=$((i+1)); [ \"$i\" -ge 100 ] && exit 1; /bin/sleep 0.1; done; exec /usr/bin/open -n \"$2\"",
+                            "quicknote-relaunch", String(ProcessInfo.processInfo.processIdentifier), finalURL.path]
+                        try relaunch.run()
+                        NSApp.terminate(nil)
+                    } catch {
+                        self.showInstallationFailure(error)
+                    }
+                case .failure(let error):
+                    self.showInstallationFailure(error)
+                }
+            }
+        }
+    }
+
+    /// 只解壓到私有 work 目錄並驗證，隔離測試不會替換真正的應用程式。
+    static func extractAndValidate(zip: URL, work: URL, version: String, bundleID: String) throws -> URL {
+        let extract = work.appendingPathComponent("extracted")
+        try FileManager.default.createDirectory(at: extract, withIntermediateDirectories: true)
+        let ditto = Process()
+        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        ditto.arguments = ["-x", "-k", zip.path, extract.path]
+        try ditto.run()
+        ditto.waitUntilExit()
+        guard ditto.terminationStatus == 0 else {
+            throw NSError(domain: "QuickNote.Updater", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: L10n.updaterUnzipFailed(code: ditto.terminationStatus)])
+        }
+        let apps = try FileManager.default.contentsOfDirectory(at: extract, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "app" }
+        guard apps.count == 1, let newApp = apps.first,
+              let bundle = Bundle(url: newApp),
+              bundle.bundleIdentifier == bundleID,
+              bundle.infoDictionary?["CFBundleShortVersionString"] as? String == version,
+              let executable = bundle.executableURL,
+              FileManager.default.isExecutableFile(atPath: executable.path) else {
+            throw NSError(domain: "QuickNote.Updater", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: L10n.updaterValidationFailed])
+        }
+        return newApp
+    }
+
+    private func showInstallationFailure(_ error: Error) {
+        showAlert(title: L10n.updaterUpdateFailedTitle, message: error.localizedDescription,
+                  style: .warning, extraButton: L10n.updaterOpenReleasePage,
+                  onExtra: { self.openReleasesPage() })
     }
 
     // MARK: - 通用彈窗
@@ -340,35 +507,49 @@ final class AppUpdater: NSObject {
     }
 }
 
-// MARK: - 下載進度與完成回呼（delegateQueue = .main，直接操作 UI 安全）
+// MARK: - 非模態下載回呼（delegateQueue = .main；拒絕已取消的舊 session/task）
 
-extension AppUpdater: URLSessionDownloadDelegate {
+extension AppUpdater: URLSessionDownloadDelegate, NSWindowDelegate {
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === progressAlert?.window else { return true }
+        if !isInstalling { cancelDownload(nil) }
+        return false
+    }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
-        guard totalBytesExpectedToWrite > 0 else { return }
-        progressView?.doubleValue = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+        guard session === downloadSession, downloadTask === self.downloadTask, !isInstalling else { return }
+        progressState.record(total: totalBytesWritten, expected: totalBytesExpectedToWrite,
+                             now: ProcessInfo.processInfo.systemUptime)
+        refreshProgress()
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
+        guard session === downloadSession, downloadTask === self.downloadTask else { return }
+        guard let http = downloadTask.response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) else {
+            let code = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
+            failDownload(NSError(domain: "QuickNote.Updater.HTTP", code: code,
+                                 userInfo: [NSLocalizedDescriptionKey: L10n.updaterHTTPError(code)]))
+            return
+        }
         finishDownload(tempURL: location)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     didCompleteWithError error: Error?) {
         session.finishTasksAndInvalidate()
-        if let error, (error as NSError).code != NSURLErrorCancelled {
-            // 先退出進度視窗的 runModal 阻塞循環，再關窗與提示
-            NSApp.abortModal()
-            progressAlert?.window.orderOut(nil)
-            cleanupDownload()
-            showAlert(title: L10n.updaterDownloadFailedTitle, message: error.localizedDescription,
-                      style: .warning,
-                      extraButton: L10n.updaterOpenReleasePage,
-                      onExtra: { self.openReleasesPage() })
+        guard session === downloadSession, task === downloadTask else { return }
+        if let error {
+            if (error as NSError).code == NSURLErrorCancelled {
+                cleanupDownload()
+            } else {
+                failDownload(error)
+            }
         }
     }
 }
