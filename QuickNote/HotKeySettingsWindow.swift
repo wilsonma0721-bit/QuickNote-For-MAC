@@ -1,12 +1,4 @@
-//
-//  HotKeySettingsWindow.swift
-//  QuickNote
-//
-//  快捷鍵設定視窗：四目標錄製狀態機（顯示/隱藏全局鍵、查找、匯出 PDF、LaTeX 公式切換）。
-//  點「變更…」後直接按下新組合鍵即完成錄製；Esc 取消。
-//  全局鍵試註冊成功才寫入；四組快捷鍵互斥並防系統保留鍵衝突。
-//
-
+// HotKeySettingsWindow.swift — global and panel shortcut recording.
 import AppKit
 import Carbon.HIToolbox
 
@@ -22,28 +14,33 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
     /// 全局鍵試註冊（成功才保存；失敗保留舊鍵，由本窗提示）
     var onTryUpdateToggleHotKey: ((HotKeyCombo) -> Bool)?
 
-    private enum RecordingTarget: Hashable {
-        case toggle
-        case find
-        case exportPDF
-        case exportMD
-        case toggleLatex
+    private enum RecordingTarget: String, CaseIterable {
+        case toggle, collect, ocr, find, exportMD, exportPDF, toggleLatex
 
-        var key: String {
+        var current: HotKeyCombo {
             switch self {
-            case .toggle: return "toggle"
-            case .find: return "find"
-            case .exportPDF: return "exportPDF"
-            case .exportMD: return "exportMD"
-            case .toggleLatex: return "toggleLatex"
+            case .toggle: return .load()
+            case .collect: return .collect
+            case .ocr: return .ocr
+            case .find: return .loadFind()
+            case .exportPDF: return .loadExportPDF()
+            case .exportMD: return .loadExportMD()
+            case .toggleLatex: return .loadToggleLatex()
             }
         }
 
-        var displayName: String { L10n.hotKeyTarget(key) }
+        var displayName: String {
+            switch self {
+            case .collect: return L10n.collectText
+            case .ocr: return L10n.captureText
+            default: return L10n.hotKeyTarget(rawValue)
+            }
+        }
 
         var rowTitle: String {
             switch self {
             case .toggle: return L10n.hotKeyRowToggle
+            case .collect, .ocr: return displayName
             case .find: return L10n.hotKeyRowFind
             case .exportPDF: return L10n.hotKeyRowExportPDF
             case .exportMD: return L10n.hotKeyRowExportMD
@@ -53,16 +50,8 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     private var window: NSWindow?
-    private var toggleValueLabel: NSTextField!
-    private var toggleChangeButton: NSButton!
-    private var findValueLabel: NSTextField!
-    private var findChangeButton: NSButton!
-    private var exportPDFValueLabel: NSTextField!
-    private var exportPDFChangeButton: NSButton!
-    private var exportMDValueLabel: NSTextField!
-    private var exportMDChangeButton: NSButton!
-    private var toggleLatexValueLabel: NSTextField!
-    private var toggleLatexChangeButton: NSButton!
+    private var values: [RecordingTarget: NSTextField] = [:]
+    private var buttons: [RecordingTarget: NSButton] = [:]
     private var statusLabel: NSTextField!
     private var hintLabel: NSTextField!
     private var resetButton: NSButton!
@@ -102,11 +91,7 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
         hintLabel.stringValue = L10n.hotKeyHint
         resetButton.title = L10n.hotKeyResetButton
         if recordingTarget == nil {
-            toggleChangeButton?.title = L10n.hotKeyChange
-            findChangeButton?.title = L10n.hotKeyChange
-            exportPDFChangeButton?.title = L10n.hotKeyChange
-            exportMDChangeButton?.title = L10n.hotKeyChange
-            toggleLatexChangeButton?.title = L10n.hotKeyChange
+            for button in buttons.values { button.title = L10n.hotKeyChange }
             statusLabel.stringValue = L10n.hotKeyStatusDefault
             statusLabel.textColor = .secondaryLabelColor
         }
@@ -116,7 +101,7 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
 
     private func buildWindow() {
         // 日/韓文案較長：加寬視窗、標籤列與提示列，避免截斷。
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 510, height: 400),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 510, height: 476),
                          styleMask: [.titled, .closable],
                          backing: .buffered, defer: false)
         w.title = L10n.hotKeyWindowTitle
@@ -126,30 +111,14 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
 
         let content = NSView(frame: w.contentView!.bounds)
 
-        toggleValueLabel = makeValueLabel()
-        toggleChangeButton = makeChangeButton(action: #selector(startToggleRecording))
-        let toggleRow = makeRow(target: .toggle,
-                                value: toggleValueLabel, button: toggleChangeButton)
-
-        findValueLabel = makeValueLabel()
-        findChangeButton = makeChangeButton(action: #selector(startFindRecording))
-        let findRow = makeRow(target: .find,
-                              value: findValueLabel, button: findChangeButton)
-
-        exportPDFValueLabel = makeValueLabel()
-        exportPDFChangeButton = makeChangeButton(action: #selector(startExportPDFRecording))
-        let exportPDFRow = makeRow(target: .exportPDF,
-                                   value: exportPDFValueLabel, button: exportPDFChangeButton)
-
-        exportMDValueLabel = makeValueLabel()
-        exportMDChangeButton = makeChangeButton(action: #selector(startExportMDRecording))
-        let exportMDRow = makeRow(target: .exportMD,
-                                  value: exportMDValueLabel, button: exportMDChangeButton)
-
-        toggleLatexValueLabel = makeValueLabel()
-        toggleLatexChangeButton = makeChangeButton(action: #selector(startToggleLatexRecording))
-        let toggleLatexRow = makeRow(target: .toggleLatex,
-                                     value: toggleLatexValueLabel, button: toggleLatexChangeButton)
+        let rows: [NSView] = RecordingTarget.allCases.enumerated().map { index, target in
+            let value = makeValueLabel()
+            let button = makeChangeButton(action: #selector(record(_:)))
+            button.tag = index
+            values[target] = value
+            buttons[target] = button
+            return makeRow(target: target, value: value, button: button)
+        }
 
         hintLabel = NSTextField(wrappingLabelWithString: L10n.hotKeyHint)
         hintLabel.font = .systemFont(ofSize: 11)
@@ -168,8 +137,7 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
         resetButton.bezelStyle = .rounded
         resetButton.translatesAutoresizingMaskIntoConstraints = false
 
-        let stack = NSStackView(views: [toggleRow, findRow, exportMDRow, exportPDFRow, toggleLatexRow,
-                                        hintLabel, statusLabel, resetButton])
+        let stack = NSStackView(views: rows + [hintLabel!, statusLabel!, resetButton!])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -222,38 +190,21 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     private func refreshLabels() {
-        toggleValueLabel.stringValue = HotKeyCombo.load().displayString
-        findValueLabel.stringValue = HotKeyCombo.loadFind().displayString
-        exportPDFValueLabel.stringValue = HotKeyCombo.loadExportPDF().displayString
-        exportMDValueLabel.stringValue = HotKeyCombo.loadExportMD().displayString
-        toggleLatexValueLabel.stringValue = HotKeyCombo.loadToggleLatex().displayString
+        for (target, value) in values { value.stringValue = target.current.displayString }
     }
 
-    // MARK: - 錄製
-
-    @objc private func startToggleRecording() { startRecording(target: .toggle) }
-    @objc private func startFindRecording() { startRecording(target: .find) }
-    @objc private func startExportPDFRecording() { startRecording(target: .exportPDF) }
-    @objc private func startExportMDRecording() { startRecording(target: .exportMD) }
-    @objc private func startToggleLatexRecording() { startRecording(target: .toggleLatex) }
+    @objc private func record(_ sender: NSButton) {
+        startRecording(target: RecordingTarget.allCases[sender.tag])
+    }
 
     private func startRecording(target: RecordingTarget) {
         stopRecording()
         recordingTarget = target
         onSuspendGlobalHotKey?()
 
-        let (button, label): (NSButton, NSTextField) = {
-            switch target {
-            case .toggle:      return (toggleChangeButton, toggleValueLabel)
-            case .find:        return (findChangeButton, findValueLabel)
-            case .exportPDF:   return (exportPDFChangeButton, exportPDFValueLabel)
-            case .exportMD:    return (exportMDChangeButton, exportMDValueLabel)
-            case .toggleLatex: return (toggleLatexChangeButton, toggleLatexValueLabel)
-            }
-        }()
-
-        button.title = L10n.hotKeyRecordingButton
-        label.stringValue = "…"
+        refreshLabels()
+        buttons[target]?.title = L10n.hotKeyRecordingButton
+        values[target]?.stringValue = "…"
         statusLabel.stringValue = L10n.hotKeyRecordingPrompt
         statusLabel.textColor = .secondaryLabelColor
 
@@ -285,28 +236,20 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
                 return nil
             }
 
-            // 五組快捷鍵彼此不可重複
-            let existing: [(RecordingTarget, HotKeyCombo)] = [
-                (.toggle, HotKeyCombo.load()),
-                (.find, HotKeyCombo.loadFind()),
-                (.exportPDF, HotKeyCombo.loadExportPDF()),
-                (.exportMD, HotKeyCombo.loadExportMD()),
-                (.toggleLatex, HotKeyCombo.loadToggleLatex()),
-            ]
-            if let conflict = existing.first(where: { $0.0 != activeTarget && $0.1 == combo }) {
-                self.statusLabel.stringValue = L10n.hotKeyConflict(with: conflict.0.displayName)
+            if let conflict = RecordingTarget.allCases.first(where: { $0 != activeTarget && $0.current == combo }) {
+                self.statusLabel.stringValue = L10n.hotKeyConflict(with: conflict.displayName)
                 self.statusLabel.textColor = .systemOrange
                 return nil
             }
 
             // 系統編輯鍵 / 面板縮放 / 匯出 Markdown (⌘↩) / 結束 (⌘Q) 防衝突
             if mods == UInt32(cmdKey) || mods == UInt32(cmdKey | shiftKey) {
-                let alwaysReserved: Set<UInt32> = [UInt32(kVK_ANSI_Q), UInt32(kVK_Return)]
+                let alwaysReserved: Set<UInt32> = [UInt32(kVK_ANSI_Q), UInt32(kVK_Return), UInt32(kVK_ANSI_T)]
                 var panelReserved: Set<UInt32> = [
                     UInt32(kVK_ANSI_C), UInt32(kVK_ANSI_V), UInt32(kVK_ANSI_X),
                     UInt32(kVK_ANSI_A), UInt32(kVK_ANSI_Z), UInt32(kVK_Return),
                     UInt32(kVK_ANSI_Equal), UInt32(kVK_ANSI_Minus), UInt32(kVK_ANSI_0),
-                    UInt32(kVK_ANSI_Q),
+                    UInt32(kVK_ANSI_Q), UInt32(kVK_ANSI_T),
                 ]
                 // 匯出 Markdown 的預設就是 ⌘↩：對該目標放行 Return
                 if activeTarget == .exportMD { panelReserved.remove(UInt32(kVK_Return)) }
@@ -318,6 +261,11 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
                 }
             }
 
+            if event.keyCode == kVK_Tab && (mods == controlKey || mods == (controlKey | shiftKey)) {
+                self.statusLabel.stringValue = L10n.hotKeyReserved(combo: combo.displayString)
+                self.statusLabel.textColor = .systemOrange
+                return nil
+            }
             self.apply(combo, target: activeTarget)
             return nil
         }
@@ -330,16 +278,21 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
             NSEvent.removeMonitor(m)
             keyMonitor = nil
         }
-        toggleChangeButton?.title = L10n.hotKeyChange
-        findChangeButton?.title = L10n.hotKeyChange
-        exportPDFChangeButton?.title = L10n.hotKeyChange
-        exportMDChangeButton?.title = L10n.hotKeyChange
-        toggleLatexChangeButton?.title = L10n.hotKeyChange
+        for button in buttons.values { button.title = L10n.hotKeyChange }
         if wasRecording { onResumeGlobalHotKey?() }
     }
 
     private func apply(_ combo: HotKeyCombo, target: RecordingTarget) {
         switch target {
+        case .collect, .ocr:
+            let probe = HotKeyManager(keyCode: combo.keyCode, modifiers: combo.carbonModifiers)
+            guard probe.register() else {
+                statusLabel.stringValue = L10n.hotKeyReserved(combo: combo.displayString)
+                statusLabel.textColor = .systemOrange
+                return
+            }
+            probe.unregister()
+            combo.save(prefix: target == .collect ? HotKeyCombo.collectPrefix : HotKeyCombo.ocrPrefix)
         case .find:
             combo.save(prefix: HotKeyCombo.findPrefix)
         case .exportPDF:
@@ -373,11 +326,15 @@ final class HotKeySettingsWindowController: NSObject, NSWindowDelegate {
 
     @objc private func resetDefaults() {
         stopRecording()
+        onSuspendGlobalHotKey?()
+        HotKeyCombo.defaultCollect.save(prefix: HotKeyCombo.collectPrefix)
+        HotKeyCombo.defaultOCR.save(prefix: HotKeyCombo.ocrPrefix)
         HotKeyCombo.defaultFindCombo.save(prefix: HotKeyCombo.findPrefix)
         HotKeyCombo.defaultExportPDFCombo.save(prefix: HotKeyCombo.exportPDFPrefix)
         HotKeyCombo.defaultExportMDCombo.save(prefix: HotKeyCombo.exportMDPrefix)
         HotKeyCombo.defaultToggleLatexCombo.save(prefix: HotKeyCombo.toggleLatexPrefix)
         let ok = onTryUpdateToggleHotKey?(HotKeyCombo.defaultCombo) ?? false
+        onResumeGlobalHotKey?()
         onHotKeysChanged?()
         refreshLabels()
         statusLabel.stringValue = ok

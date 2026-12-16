@@ -23,8 +23,7 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
 
 
     private let panel: FloatingPanel
-    private let contentView: NoteContentView
-    private let store = NoteStore.shared
+    let contentView: NoteContentView
 
     private var saveFrameWorkItem: DispatchWorkItem?
     private var screenObserver: NSObjectProtocol?
@@ -36,7 +35,7 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
     override init() {
         let frame = Self.restoredFrame()
         panel = FloatingPanel(contentRect: frame)
-        contentView = NoteContentView(initialText: store.text)
+        contentView = NoteContentView(library: NoteLibrary(primary: .shared))
         super.init()
 
         contentView.delegate = self
@@ -102,6 +101,7 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
     }
 
     private func hidePanel() {
+        contentView.endTransientShelf()
         // 先關 Quick Look 預覽（不還原焦點，避免隱藏前一瞬反向拉起主窗），再隱藏
         QuickLookController.shared.closePreviewIfOpen(restoreFocus: false)
         contentView.flushSave()
@@ -154,10 +154,6 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
     }
 
     // MARK: - NoteContentViewDelegate
-
-    func noteDidChange(_ text: String) {
-        store.text = text
-    }
 
     func noteViewDidRequestShowPanel() {
         showIfHidden()

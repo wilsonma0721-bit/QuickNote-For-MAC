@@ -175,3 +175,14 @@ struct HotKeyCombo: Equatable {
         kVK_F9: "F9", kVK_F10: "F10", kVK_F11: "F11", kVK_F12: "F12",
     ]
 }
+
+extension HotKeyCombo {
+    static let collectPrefix = "QuickNote.hotKeyCollect"
+    static let ocrPrefix = "QuickNote.hotKeyOCR"
+    static var collect: HotKeyCombo { load(prefix: collectPrefix, default: defaultCollect) }
+    static var ocr: HotKeyCombo { load(prefix: ocrPrefix, default: defaultOCR) }
+    static let defaultCollect = HotKeyCombo(keyCode: UInt32(kVK_ANSI_C),
+                                     carbonModifiers: UInt32(cmdKey | controlKey | optionKey))
+    static let defaultOCR = HotKeyCombo(keyCode: UInt32(kVK_ANSI_O),
+                                 carbonModifiers: UInt32(cmdKey | controlKey | optionKey))
+}

@@ -4,11 +4,21 @@
 
 [**⬇️ 下载最新版 / Download Latest**](https://github.com/wilsonma0721-bit/QuickNote-For-MAC/releases/latest)（解压后拖入「应用程序 / Applications」文件夹）
 
+[**经典版 v1.3.5 · Classic Edition**](https://github.com/wilsonma0721-bit/QuickNote-For-MAC/releases/tag/v1.3.5) · 保留原有单便签体验与原始安装包 / Original single-note release.
+
 ---
 
 ## 中文 🇨🇳
 
 常驻屏幕顶层的半透明毛玻璃面板：上半部分是实时纯文本笔记编辑器，下半部分是临时文件暂存区（Shelf），全局快捷键秒开秒关。**纯 AppKit 构建，零第三方依赖**，常驻菜单栏、不占 Dock。
+
+### v1.4 使用指南
+
+- **便签与工具**。点击顶部叠页图标新建、切换、关闭或重新打开便签。单张时隐藏标签栏，多张时可在编辑区横滑。每张打开的便签都有自己的光标和撤销记录。关闭保留文件，暂存区由所有便签共用。
+- **历史版本**。从叠页菜单选择历史版本，按时间预览、恢复或清空。连续编辑约每 30 秒保留一份旧内容，清空、恢复前会额外保留非空原文。每张最多 30 份，目标上限 64 MiB，至少保留最近一次快照。历史存放在本机，清空正文不会清除历史。
+- **选字收集**。在其他应用中选中文字，按 `⌃⌥⌘C` 追加到当前便签，菜单栏打勾反馈。首次使用按 macOS 提示允许辅助功能。部分应用不提供选中文本，可尝试系统「服务 → Collect in QuickNote」。不模拟复制，也不轮询剪贴板。
+- **截图识字**。按 `⌃⌥⌘O` 框选区域，按 Esc 取消。首次使用需允许屏幕录制。通过 Apple Vision 在本机识别，临时截图处理后删除。结果追加到发起操作时的便签。两个全局快捷键均可点键盘图标更改。
+- **拖放**。拖进正文插入原始路径，多文件一行一个。拖到底部分隔线自动展开暂存区，放入时复制文件。临时展开时，取消拖入、从暂存区拖出、清空或隐藏面板可收起。手动展开的工作区保持展开，双击分隔线切换。
 
 ### 核心特性
 
@@ -24,6 +34,9 @@
 
 | 快捷键 | 作用域 | 功能 |
 |---|---|---|
+| `⌘T` / `⇧⌘T` | 面板内 | 新建 / 重新打开最近关闭的便签 |
+| `⌃Tab` / `⌃⇧Tab` | 面板内 | 下一张 / 上一张 |
+| `⌃⌥⌘C` / `⌃⌥⌘O` | 全局 | 收集选中文字 / 截图识字 |
 | `⌘N` | 全局 | 显示 / 隐藏面板（可自定义） |
 | `⌘F` | 面板内 | 查找笔记与暂存文件（可自定义） |
 | `⌘↩` | 面板内 | 导出 Markdown 到下载文件夹 |
@@ -58,7 +71,8 @@ open QuickNote.app
 
 ### 数据存储
 
-- 笔记：`~/Library/Application Support/QuickNote/note.md`
+- 第一张便签沿用 `~/Library/Application Support/QuickNote/note.md`，其他便签在同目录的 `Notes/`。经典版只显示第一张，回退前可单独导出其他便签。
+- 历史版本放在主目录的 `History/` 和 `Notes/History/`。备份时请保留整个 QuickNote 目录及偏好设置。
 - 暂存文件：`~/Library/Application Support/QuickNote/Shelf/`
 - 偏好设置：`UserDefaults`（bundle id `local.quicknote.QuickNote`）
 
@@ -67,6 +81,14 @@ open QuickNote.app
 ## ENGLISH 🇬🇧
 
 An always-on-top translucent frosted-glass panel: a real-time plain-text note editor on top, a temporary file shelf below, toggled instantly via a global hotkey. **Built purely with AppKit, zero third-party dependencies.** Lives in the Menu Bar, never in the Dock.
+
+### New in 1.4
+
+Use the stack icon for notes and version history. The tab strip appears with two or more notes. Swipe horizontally in the editor or use Control-Tab. Close keeps a note available for reopening. The first note remains in `note.md` for compatibility with Classic. Other files live in `Notes/`. Local snapshots in `History/` and `Notes/History/` are limited to 30 per note, targeting 64 MiB and retaining the newest snapshot. Clear history separately from the text.
+
+Collect Selection uses Accessibility on demand. Apps that do not expose selected text may support **Services → Collect in QuickNote**. Capture Text uses the system region picker and local Vision OCR with Screen Recording permission. Esc cancels. Results go to the note active when capture started. Customize both global shortcuts in keyboard settings.
+
+Drop files on the text to insert paths, or over the bottom divider to expand the shared shelf and keep copies. A temporary shelf folds away when the drag is cancelled, files are dragged out, the shelf is emptied or the panel is hidden. Double-click the divider for manual control.
 
 ### Key Features
 
@@ -82,6 +104,9 @@ An always-on-top translucent frosted-glass panel: a real-time plain-text note ed
 
 | Shortcut | Scope | Action |
 |---|---|---|
+| `⌘T` / `⇧⌘T` | Panel | New note / reopen last closed note |
+| `⌃Tab` / `⌃⇧Tab` | Panel | Next / previous tab |
+| `⌃⌥⌘C` / `⌃⌥⌘O` | Global | Collect Selection / Capture Text |
 | `⌘N` | Global | Show / hide panel (customizable) |
 | `⌘F` | Panel | Find in notes & shelf (customizable) |
 | `⌘↩` | Panel | Export Markdown to Downloads |
@@ -112,3 +137,9 @@ Push a `v*` tag → GitHub Actions syncs the version, builds, packages the zip, 
 ## License
 
 Personal project. All rights reserved by the author unless stated otherwise.
+
+### 回归与压力测试 / Regression and stress tests
+
+在登录的 macOS 桌面运行 `Tests/run.sh`。可附加安装包绝对路径以验证解包与版本检查。测试使用临时数据目录、独立剪贴板和合成图片。它不会代替真实应用的权限授权或多显示器人工检查。
+
+Run `Tests/run.sh` in a macOS desktop session. Pass an absolute release ZIP path to test extraction and version validation. Set `QUICKNOTE_TEST_HOTKEYS=1` with QuickNote closed to briefly register the two new shortcuts. Tests use disposable notes, a private pasteboard and synthetic OCR images. Interactive permissions and cross-app selection still require live verification.

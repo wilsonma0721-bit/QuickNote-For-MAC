@@ -14,6 +14,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var panelController: FloatingPanelController!
     private var hotKeyManager: HotKeyManager!
+    private var captureKeys: [HotKeyManager] = []
+    private var captureFeedback: DispatchWorkItem?
+    private var collectItem: NSMenuItem!
+    private var ocrItem: NSMenuItem!
 
     /// 選單中的「顯示 / 隱藏」項目（隨面板狀態更新標題）
     private weak var toggleMenuItem: NSMenuItem?
@@ -63,6 +67,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         panelController = FloatingPanelController()
+        NSApp.servicesProvider = self
+        panelController.contentView.onCapture = { [weak self] in self?.captureRegion() }
+        panelController.contentView.onCollect = { [weak self] in self?.collectSelection() }
+        NotificationCenter.default.addObserver(self, selector: #selector(noteWriteFailed(_:)),
+                                               name: .noteWriteFailed, object: nil)
         setupMainMenu()      // 讓 Cmd+A/C/V/X/Z 等編輯快捷鍵經主選單路由到編輯器
         setupStatusItem()
         applyLocalization()
@@ -74,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         HotKeySettingsWindowController.shared.onHotKeysChanged = { [weak self] in
             guard let self else { return }
             self.refreshToggleMenuTitle()
+            self.refreshCaptureLabels()
             if let item = self.findMenuItem {
                 self.applyKeyEquivalent(HotKeyCombo.loadFind(), to: item)
             }
@@ -99,6 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.resumeGlobalHotKey()
         }
         registerHotKeys()
+        registerCaptureKeys()
         AppUpdater.shared.checkAtLaunch()   // GitHub Releases 靜默檢查（未配置倉庫自動跳過）
     }
 
@@ -107,8 +118,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        guard let panelController else { return }
         panelController.flushPendingSave()   // 確保防抖儲存中的最後一次輸入落地
-        NoteStore.shared.flush()             // 等背景寫盤完成
+        panelController.contentView.library.flush()             // 等背景寫盤完成
         FileShelfStore.shared.waitForPendingIO()   // 等背景拷貝完成，防孤兒半截檔
         panelController.shutdown()           // 移除全域監聽、停計時器
         hotKeyManager?.unregister()
@@ -151,8 +163,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// 錄製期間暫停/恢復全局熱鍵（避免錄製按下原全局鍵直接隱藏面板）
-    func suspendGlobalHotKey() { hotKeyManager?.unregister() }
+    func suspendGlobalHotKey() {
+        hotKeyManager?.unregister()
+        captureKeys.removeAll()
+    }
     func resumeGlobalHotKey() {
+        hotKeyManager?.unregister()
+        defer { registerCaptureKeys() }
         let c = HotKeyCombo.load()
         hotKeyManager = HotKeyManager(keyCode: c.keyCode, modifiers: c.carbonModifiers)
         hotKeyManager.onPressed = { [weak self] in self?.panelController.toggleFromHotKey() }
@@ -231,6 +248,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         toggleMenuItem = toggle
         refreshToggleMenuTitle()
 
+        collectItem = menu.addItem(withTitle: L10n.collectText, action: #selector(collectSelection), keyEquivalent: "")
+        collectItem.target = self
+        ocrItem = menu.addItem(withTitle: L10n.captureText, action: #selector(captureRegion), keyEquivalent: "")
+        ocrItem.target = self
+        menu.addItem(.separator())
         let reset = NSMenuItem(title: L10n.menuResetPosition,
                                 action: #selector(resetPosition), keyEquivalent: "")
         reset.target = self
@@ -318,6 +340,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func applyLocalization() {
         statusItem?.button?.toolTip = L10n.statusTooltip
         refreshToggleMenuTitle()
+        refreshCaptureLabels()
         resetMenuItem?.title = L10n.menuResetPosition
         hotKeysMenuItem?.title = L10n.menuHotKeySettings
         languageMenuItem?.title = L10n.menuLanguage
@@ -452,4 +475,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.keyEquivalentModifierMask = combo.cocoaModifiers
     }
 
+}
+
+extension AppDelegate {
+    private func refreshCaptureLabels() {
+        collectItem.title = L10n.collectText + "   " + HotKeyCombo.collect.displayString
+        ocrItem.title = L10n.captureText + "   " + HotKeyCombo.ocr.displayString
+    }
+
+    private func registerCaptureKeys() {
+        captureKeys.removeAll()
+        let actions: [(HotKeyCombo, String, () -> Void)] = [
+            (.collect, L10n.collectText, { [weak self] in self?.collectSelection() }),
+            (.ocr, L10n.captureText, { [weak self] in self?.captureRegion() })
+        ]
+        let panelKeys = [HotKeyCombo.loadFind(), .loadExportMD(), .loadExportPDF(), .loadToggleLatex()]
+        for (combo, title, action) in actions {
+            let manager = HotKeyManager(keyCode: combo.keyCode, modifiers: combo.carbonModifiers)
+            manager.onPressed = action
+            if !panelKeys.contains(combo) && manager.register() { captureKeys.append(manager) }
+            else {
+                showHotKeyConflictAlert(failed: combo.displayString, fallback: "",
+                                        fallbackOK: false, purpose: title)
+            }
+        }
+    }
+
+    @objc private func noteWriteFailed(_ notification: Notification) { HistoryDialog.message(L10n.saveError) }
+
+    @objc private func collectSelection() {
+        let id = panelController.contentView.library.active
+        TextCapture.selection { [weak self] text in
+            guard let text else { HistoryDialog.message(L10n.captureMissing); return }
+            self?.append(text, to: id)
+        }
+    }
+
+    @objc private func captureRegion() {
+        let id = panelController.contentView.library.active
+        TextCapture.region { [weak self] text in
+            guard !text.isEmpty else { HistoryDialog.message(L10n.ocrMissing); return }
+            self?.append(text, to: id)
+        }
+    }
+
+    @objc(collectQuickNote:userData:error:) func collectQuickNote(_ board: NSPasteboard, userData: String?,
+                                error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        guard let text = board.string(forType: .string), !text.isEmpty else {
+            error.pointee = L10n.captureMissing as NSString
+            return
+        }
+        append(text, to: panelController.contentView.library.active)
+    }
+
+    private func append(_ value: String, to id: String) {
+        panelController.contentView.appendCapture(value, to: id)
+        captureFeedback?.cancel()
+        statusItem.button?.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "QuickNote")
+        let task = DispatchWorkItem { [weak self] in
+            self?.statusItem.button?.image = NSImage(systemSymbolName: "note.text", accessibilityDescription: "QuickNote")
+        }
+        captureFeedback = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: task)
+    }
 }

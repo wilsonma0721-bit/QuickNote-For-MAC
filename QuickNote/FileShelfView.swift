@@ -44,6 +44,12 @@ final class FileShelfView: NSView {
 
     /// 查找過濾詞（Finder 式）：非空時只顯示檔名包含關鍵字的條目；設 nil 還原全部。
     /// 同詞去重：查找開著時筆記區每打一字不再觸發列表全量刷新
+    var onDropHover: (() -> Void)?
+    var onDropExit: (() -> Void)?
+    var onDropAccepted: (() -> Void)?
+    var onDragOut: (() -> Void)?
+    var onEmpty: (() -> Void)?
+
     var filterKeyword: String? {
         didSet {
             guard filterKeyword != oldValue else { return }
@@ -88,7 +94,10 @@ final class FileShelfView: NSView {
         refreshMarqueeColors()
         tableView.shelfContainer = self
         reload()
-        store.onChange = { [weak self] in self?.reload() }
+        store.onChange = { [weak self] in
+            self?.reload()
+            if self?.store.items.isEmpty == true { self?.onEmpty?() }
+        }
         applyLocalization()
         languageObserver = NotificationCenter.default.addObserver(
             forName: .quickNoteLanguageDidChange, object: nil, queue: .main
@@ -508,6 +517,7 @@ extension FileShelfView: NSTableViewDataSource {
         if (info.draggingSource as? NSTableView) === tableView { return [] }
         let ok = info.draggingPasteboard.canReadObject(forClasses: [NSURL.self],
                                                        options: [.urlReadingFileURLsOnly: true])
+        if ok { onDropHover?() }
         return ok ? .copy : []
     }
 
@@ -520,7 +530,14 @@ extension FileShelfView: NSTableViewDataSource {
             options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty else {
             return false
         }
-        return !store.add(urls: urls).isEmpty
+        guard !store.add(urls: urls).isEmpty else { onDropExit?(); return false }
+        onDropAccepted?()
+        return true
+    }
+
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+                   endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        if !operation.isEmpty { onDragOut?() }
     }
 }
 
@@ -799,6 +816,11 @@ private final class ShelfTableView: NSTableView {
 
     /// 頂層框選圖層宿主（FileShelfView）
     weak var shelfContainer: FileShelfView?
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        super.draggingExited(sender)
+        shelfContainer?.onDropExit?()
+    }
 
     private static let autoScrollZone: CGFloat = 26
     private static let dragThreshold: CGFloat = 3

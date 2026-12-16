@@ -40,6 +40,21 @@ final class L10n {
 
     /// 型別安全文案鍵：所有五語表都以此列舉為索引，便於完整性測試。
     enum Key: String, CaseIterable {
+        case notesMenu
+        case noteName
+        case newNote
+        case closeNote
+        case reopenNote
+        case noteHistory
+        case noHistory
+        case restoreNote
+        case clearVersions
+        case collectText
+        case captureText
+        case captureMissing
+        case ocrMissing
+        case saveError
+        case shelfTip
         case menuShowPanel
         case menuHidePanel
         case menuResetPosition
@@ -171,6 +186,21 @@ final class L10n {
 
     private static let table: [ResolvedLanguage: [Key: String]] = [
         .zhHant: [
+            .notesMenu: "便箋與工具",
+            .noteName: "便箋",
+            .newNote: "新增便箋",
+            .closeNote: "關閉此便箋",
+            .reopenNote: "重新開啟",
+            .noteHistory: "版本記錄",
+            .noHistory: "尚無歷史版本。編輯後會自動保留舊內容。",
+            .restoreNote: "還原此版本",
+            .clearVersions: "清除此便箋的所有歷史版本？",
+            .collectText: "收集選取文字",
+            .captureText: "截圖識字",
+            .captureMissing: "無法讀取選取文字。請選取文字後重試，或使用「服務」選單。",
+            .ocrMissing: "未能辨識文字。請重新框選或檢查螢幕錄製權限。",
+            .saveError: "未能儲存便箋，請檢查可用空間與權限。",
+            .shelfTip: "將檔案拖到此處收納，拖到正文插入路徑。雙擊收合或展開。",
             .menuShowPanel: "顯示面板（%@）", .menuHidePanel: "隱藏面板（%@）",
             .menuResetPosition: "重設位置", .menuHotKeySettings: "快捷鍵設定…",
             .menuLanguage: "語言", .menuFollowSystem: "跟隨系統",
@@ -257,6 +287,21 @@ final class L10n {
             .latexIdlePlaceholder: "按快捷鍵切換渲染筆記",
         ],
         .zhHans: [
+            .notesMenu: "便签与工具",
+            .noteName: "便签",
+            .newNote: "新建便签",
+            .closeNote: "关闭此便签",
+            .reopenNote: "重新打开",
+            .noteHistory: "历史版本",
+            .noHistory: "暂无历史版本。编辑后会自动保留旧内容。",
+            .restoreNote: "恢复此版本",
+            .clearVersions: "清除此便签的所有历史版本？",
+            .collectText: "收集选中文字",
+            .captureText: "截图识字",
+            .captureMissing: "无法读取选中文字。请选中文字后重试，或使用“服务”菜单。",
+            .ocrMissing: "未能识别文字。请重新框选或检查屏幕录制权限。",
+            .saveError: "无法保存便签，请检查可用空间和权限。",
+            .shelfTip: "将文件拖到这里收纳，拖到正文插入路径。双击收起或展开。",
             .menuShowPanel: "显示面板（%@）", .menuHidePanel: "隐藏面板（%@）",
             .menuResetPosition: "重置位置", .menuHotKeySettings: "快捷键设置…",
             .menuLanguage: "语言", .menuFollowSystem: "跟随系统",
@@ -343,6 +388,21 @@ final class L10n {
             .latexIdlePlaceholder: "按快捷键切换渲染笔记",
         ],
         .en: [
+            .notesMenu: "Notes & Tools",
+            .noteName: "Note",
+            .newNote: "New Note",
+            .closeNote: "Close Note",
+            .reopenNote: "Reopen",
+            .noteHistory: "Version History",
+            .noHistory: "No versions yet. Previous text is saved as you edit.",
+            .restoreNote: "Restore Version",
+            .clearVersions: "Clear all versions of this note?",
+            .collectText: "Collect Selection",
+            .captureText: "Capture Text (OCR)",
+            .captureMissing: "Select text and try again, or use the Services menu.",
+            .ocrMissing: "No text recognized. Try a different area or check Screen Recording permission.",
+            .saveError: "Could not save this note. Check storage and permissions.",
+            .shelfTip: "Drop here to keep a copy, or onto the note to insert the path. Double-click to toggle.",
             .menuShowPanel: "Show Panel (%@)", .menuHidePanel: "Hide Panel (%@)",
             .menuResetPosition: "Reset Position", .menuHotKeySettings: "Hot Key Settings…",
             .menuLanguage: "Language", .menuFollowSystem: "Follow System",
@@ -429,6 +489,21 @@ final class L10n {
             .latexIdlePlaceholder: "Press shortcut to render note",
         ],
         .ja: [
+            .notesMenu: "メモとツール",
+            .noteName: "メモ",
+            .newNote: "新規メモ",
+            .closeNote: "メモを閉じる",
+            .reopenNote: "再度開く",
+            .noteHistory: "変更履歴",
+            .noHistory: "編集すると以前の内容が保存されます。",
+            .restoreNote: "この版を復元",
+            .clearVersions: "このメモの履歴をすべて消去しますか？",
+            .collectText: "選択した文字を収集",
+            .captureText: "画面の文字を認識",
+            .captureMissing: "文字を選択して再試行するか、サービスメニューをご利用ください。",
+            .ocrMissing: "範囲を選び直すか、画面収録の権限をご確認ください。",
+            .saveError: "保存できません。空き容量と権限をご確認ください。",
+            .shelfTip: "ここにドロップして保管。本文にドロップするとパスを挿入。ダブルクリックで開閉。",
             .menuShowPanel: "パネルを表示（%@）",
             .menuHidePanel: "パネルを非表示（%@）",
             .menuResetPosition: "位置をリセット",
@@ -557,6 +632,21 @@ final class L10n {
             .latexIdlePlaceholder: "ショートカットでノートをレンダリング",
         ],
         .ko: [
+            .notesMenu: "메모 및 도구",
+            .noteName: "메모",
+            .newNote: "새 메모",
+            .closeNote: "메모 닫기",
+            .reopenNote: "다시 열기",
+            .noteHistory: "버전 기록",
+            .noHistory: "편집하면 이전 내용이 저장됩니다.",
+            .restoreNote: "이 버전 복원",
+            .clearVersions: "이 메모의 기록을 모두 지울까요?",
+            .collectText: "선택한 텍스트 수집",
+            .captureText: "화면 글자 인식",
+            .captureMissing: "텍스트를 선택하고 재시도하거나 서비스 메뉴를 사용하세요.",
+            .ocrMissing: "영역을 다시 선택하거나 화면 기록 권한을 확인하세요.",
+            .saveError: "저장할 수 없습니다. 공간과 권한을 확인하세요.",
+            .shelfTip: "여기에 놓으면 보관하고 본문에 놓으면 경로가 삽입됩니다. 두 번 클릭해 열거나 닫으세요.",
             .menuShowPanel: "패널 표시(%@)",
             .menuHidePanel: "패널 숨기기(%@)",
             .menuResetPosition: "위치 초기화",
@@ -810,6 +900,21 @@ final class L10n {
         String(format: string(.clearShelfMessage), count)
     }
     static var clearButton: String { string(.clearButton) }
+    static var notesMenu: String { string(.notesMenu) }
+    static var noteName: String { string(.noteName) }
+    static var newNote: String { string(.newNote) }
+    static var closeNote: String { string(.closeNote) }
+    static var reopenNote: String { string(.reopenNote) }
+    static var noteHistory: String { string(.noteHistory) }
+    static var noHistory: String { string(.noHistory) }
+    static var restoreNote: String { string(.restoreNote) }
+    static var clearVersions: String { string(.clearVersions) }
+    static var collectText: String { string(.collectText) }
+    static var captureText: String { string(.captureText) }
+    static var captureMissing: String { string(.captureMissing) }
+    static var ocrMissing: String { string(.ocrMissing) }
+    static var saveError: String { string(.saveError) }
+    static var shelfTip: String { string(.shelfTip) }
     static var cancelButton: String { string(.cancelButton) }
 
     static var findPlaceholder: String { string(.findPlaceholder) }

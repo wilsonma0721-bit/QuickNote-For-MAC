@@ -97,15 +97,20 @@ final class FileShelfStore {
     }
 
     /// 讀取剪貼板檔案 URL，含 NSFilenamesPboardType 兜底與去重。
-    private static func readFileURLs(from pb: NSPasteboard) -> [URL] {
+    static func readFileURLs(from pb: NSPasteboard) -> [URL] {
         var urls: [URL] = []
         if let objects = pb.readObjects(forClasses: [NSURL.self],
                                         options: [.urlReadingFileURLsOnly: true]) as? [URL] {
-            urls = objects.map { resolveFileURL($0) }
+            // Preserve the original spelling for editor drops. add(urls:) separately
+            // standardizes file paths for shelf comparisons.
+            urls = objects.map { url in
+                let ns = url as NSURL
+                return ns.isFileReferenceURL() ? (ns.filePathURL ?? url) : url
+            }
         }
         if urls.isEmpty,
            let paths = pb.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String] {
-            urls = paths.map { URL(fileURLWithPath: $0).standardizedFileURL }
+            urls = paths.map { URL(fileURLWithPath: $0) }
         }
         var seen: Set<String> = []
         return urls.filter { seen.insert($0.path).inserted }

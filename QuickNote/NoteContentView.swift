@@ -14,7 +14,6 @@ import AppKit
 import UniformTypeIdentifiers
 
 protocol NoteContentViewDelegate: AnyObject {
-    func noteDidChange(_ text: String)
     func noteViewDidRequestShowPanel()
 }
 
@@ -22,8 +21,16 @@ final class NoteContentView: NSView {
 
     weak var delegate: NoteContentViewDelegate?
 
-    private let textView = NSTextView()
-    private let scrollView = NSScrollView()
+    let library: NoteLibrary
+    private var textView = NoteEditor()
+    private var editors: [String: NoteEditor] = [:]
+    private let scrollView = NoteScrollView()
+    private let tabs = NSSegmentedControl()
+    private var tabIDs: [String] = []
+    private var editorTop: NSLayoutConstraint!
+    private var notesButton: NSButton!
+    var onCapture: (() -> Void)?
+    var onCollect: (() -> Void)?
     private var saveWorkItem: DispatchWorkItem?
 
     private let effectView = NSVisualEffectView()
@@ -31,6 +38,9 @@ final class NoteContentView: NSView {
     private let shelfHeader = NSTextField(labelWithString: "File Shelf")
     private var shelfHeightConstraint: NSLayoutConstraint!
     private var divider: SplitDividerView?
+    private var transientShelf = false
+    private var pendingCollapse: DispatchWorkItem?
+    private static let expandedHeightKey = "QuickNote.expandedShelfHeight"
     private var alphaSlider: AlphaSlider!
     private var titleLabel: PassthroughLabel!
     private var titleResetWork: DispatchWorkItem?
@@ -88,7 +98,8 @@ final class NoteContentView: NSView {
 
     // MARK: - 初始化
 
-    init(initialText: String) {
+    init(library: NoteLibrary) {
+        self.library = library
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 12
@@ -97,9 +108,10 @@ final class NoteContentView: NSView {
         setupVisualEffect()
         setupTitleDrag()
         setupToolbar()
-        setupEditor(initialText: initialText)
+        setupEditor(initialText: library.current.text)
         setupShelf()
         setupFindBar()
+        setupTabs()
         registerForDraggedTypes([.fileURL])
         applyLocalization()
         languageObserver = NotificationCenter.default.addObserver(
@@ -170,6 +182,7 @@ final class NoteContentView: NSView {
         alphaSlider.setContentHuggingPriority(.defaultLow, for: .horizontal)
         alphaSlider.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        notesButton = makeIconButton(symbol: "square.stack", tip: L10n.notesMenu, action: #selector(showNotes))
         settingsButton = makeIconButton(
             symbol: "keyboard",
             tip: L10n.toolbarSettingsTooltip,
@@ -188,7 +201,7 @@ final class NoteContentView: NSView {
         // 頂欄乾淨重構：無 NSStackView、無任何子視圖反指窗口寬度的比例約束。
         // 控件直接掛 titleDragView（空白點擊仍落到 TitleBarDragView.mouseDown），
         // 全部用相對 titleDragView 的直接約束 → 280pt 以上 任意橫向拉伸零阻力
-        for v in [title, alphaSlider, settingsButton, copyButton, clearButton] as [NSView] {
+        for v in [title, alphaSlider, notesButton, settingsButton, copyButton, clearButton] as [NSView] {
             // 直接約束佈局的控件全部關閉 autoresizing mask，尤其標題不可漏設，
             // 否則初始 frame 轉成的約束會與 leading / centerY 衝突，造成文字漂移。
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -205,9 +218,11 @@ final class NoteContentView: NSView {
             settingsButton.trailingAnchor.constraint(equalTo: copyButton.leadingAnchor, constant: -8),
             settingsButton.centerYAnchor.constraint(equalTo: titleDragView.centerYAnchor),
 
+            notesButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -8),
+            notesButton.centerYAnchor.constraint(equalTo: titleDragView.centerYAnchor),
             alphaSlider.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 12),
             alphaSlider.centerYAnchor.constraint(equalTo: titleDragView.centerYAnchor),
-            alphaSlider.trailingAnchor.constraint(lessThanOrEqualTo: settingsButton.leadingAnchor, constant: -10),
+            alphaSlider.trailingAnchor.constraint(lessThanOrEqualTo: notesButton.leadingAnchor, constant: -10),
             alphaSlider.widthAnchor.constraint(greaterThanOrEqualToConstant: 48),
             alphaSlider.widthAnchor.constraint(lessThanOrEqualToConstant: 160),
             // 120pt 僅初始偏好（250）：絕不抵抗窗口放大或縮小
@@ -227,7 +242,7 @@ final class NoteContentView: NSView {
         return b
     }
 
-    private func setupEditor(initialText: String) {
+    private func configure(_ textView: NoteEditor, initialText: String) {
         textView.string = initialText
         textView.isRichText = false
         textView.importsGraphics = false
@@ -247,6 +262,15 @@ final class NoteContentView: NSView {
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
 
+        textView.registerForDraggedTypes(textView.registeredDraggedTypes + [.fileURL])
+        textView.onFileHover = { [weak self] point in self?.hoverFiles(at: point) }
+        textView.onFileExit = { [weak self] in self?.leaveShelf() }
+    }
+
+    private func setupEditor(initialText: String) {
+        configure(textView, initialText: initialText)
+        editors[library.active] = textView
+        scrollView.onSwipe = { [weak self] delta in self?.stepTab(delta) }
         scrollView.documentView = textView
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = false
@@ -265,7 +289,7 @@ final class NoteContentView: NSView {
         v.isHidden = true
         addSubview(v, positioned: .above, relativeTo: scrollView)
         NSLayoutConstraint.activate([
-            v.topAnchor.constraint(equalTo: topAnchor, constant: 40),
+            v.topAnchor.constraint(equalTo: scrollView.topAnchor),
             v.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             v.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             v.bottomAnchor.constraint(equalTo: divider?.topAnchor ?? bottomAnchor, constant: -2),
@@ -277,6 +301,9 @@ final class NoteContentView: NSView {
     func refreshHotKeyTooltips() {}
 
     @objc private func applyLocalization() {
+        updateButton(notesButton, symbol: "square.stack", tip: L10n.notesMenu)
+        divider?.toolTip = L10n.shelfTip
+        refreshTabs()
         shelfHeader.stringValue = L10n.shelfHeader
         updateButton(settingsButton, symbol: "keyboard", tip: L10n.toolbarSettingsTooltip)
         updateButton(copyButton, symbol: "doc.on.doc", tip: L10n.toolbarCopyAllTooltip)
@@ -345,10 +372,10 @@ final class NoteContentView: NSView {
         } else {
             // 渲染 → 源碼：記預覽捲動（非同步快取）→ 還原編輯器與焦點
             let preview = latexPreviewView
-            preview.scrollFraction { [weak self] fraction in
+            preview.scrollFraction { [weak self, weak editor = textView] fraction in
                 // 回呼到達時已切回源碼態（isLatexRendered == false）才恢復；
                 // 若期間又切回渲染態則丟棄，避免把編輯器捲到錯誤位置
-                guard let self, !self.isLatexRendered else { return }
+                guard let self, editor === self.textView, !self.isLatexRendered else { return }
                 self.restoreEditorScroll(fraction)
             }
             preview.isHidden = true
@@ -398,8 +425,9 @@ final class NoteContentView: NSView {
         // 視窗尺寸而非反拉視窗；下方兩條 999 下限保住工作區/編輯區最低可用高度
         shelfHeightConstraint.priority = NSLayoutConstraint.Priority(450)
 
+        editorTop = scrollView.topAnchor.constraint(equalTo: topAnchor, constant: 40)
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: topAnchor, constant: 40),
+            editorTop,
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             scrollView.bottomAnchor.constraint(equalTo: divider.topAnchor, constant: -2),
@@ -448,9 +476,65 @@ final class NoteContentView: NSView {
             self.shelfHeightConstraint.constant = h
         }
         divider.onDragEnded = { [weak self] h in
+            self?.cancelTransientShelf()
+            if h > 0 { UserDefaults.standard.set(Double(h), forKey: Self.expandedHeightKey) }
             UserDefaults.standard.set(Double(h), forKey: Self.shelfHeightKey)
             self?.layoutDidChange()
         }
+        divider.onToggle = { [weak self] in
+            guard let self else { return }
+            let height = self.shelfView.isHidden ? self.preferredShelfHeight : 0
+            self.divider?.onHeightChanged?(height)
+            self.divider?.onDragEnded?(height)
+        }
+        shelfView.onDropHover = { [weak self] in self?.keepShelfOpen() }
+        shelfView.onDropExit = { [weak self] in self?.leaveShelf() }
+        shelfView.onDropAccepted = { [weak self] in self?.keepShelfOpen() }
+        shelfView.onDragOut = { [weak self] in self?.endTransientShelf() }
+        shelfView.onEmpty = { [weak self] in self?.endTransientShelf() }
+    }
+
+    private var preferredShelfHeight: CGFloat {
+        let saved = UserDefaults.standard.double(forKey: Self.expandedHeightKey)
+        return min(maxShelfHeight(), saved > 0 ? saved : 120)
+    }
+
+    private func cancelTransientShelf() {
+        pendingCollapse?.cancel()
+        pendingCollapse = nil
+        transientShelf = false
+    }
+
+    func endTransientShelf() {
+        guard transientShelf else { return }
+        cancelTransientShelf()
+        divider?.onHeightChanged?(0)
+    }
+
+    func keepShelfOpen() {
+        pendingCollapse?.cancel()
+        pendingCollapse = nil
+        if shelfView.isHidden {
+            transientShelf = true
+            divider?.onHeightChanged?(preferredShelfHeight)
+            layoutSubtreeIfNeeded()
+        }
+    }
+
+    private func hoverFiles(at point: NSPoint) {
+        let y = convert(point, from: nil).y
+        // Never claim any part of the editable area as a shelf drop zone.
+        if y < scrollView.frame.minY { keepShelfOpen() }
+        else if transientShelf && pendingCollapse == nil { leaveShelf() }
+    }
+
+    private func leaveShelf() {
+        guard transientShelf else { return }
+        pendingCollapse?.cancel()
+        let task = DispatchWorkItem { [weak self] in self?.endTransientShelf() }
+        pendingCollapse = task
+        // AppKit sends exit before handing a drag from the header to the table.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: task)
     }
 
     // MARK: - 高度夾緊（視窗拉矮時防 Auto Layout 衝突 / 編輯區被擠沒）
@@ -458,7 +542,7 @@ final class NoteContentView: NSView {
     /// 工作區高度上限：可用高度的 60%，且保證編輯區 ≥ 120pt
     private func maxShelfHeight() -> CGFloat {
         // 固定開銷：標題 40 + 分隔線間距 2 + 熱區 8 + 間距 4 + 標題列 16 + 間距 2 + 底 6
-        let fixed: CGFloat = 40 + 2 + SplitDividerView.hotZoneHeight + 4 + 16 + 2 + 6
+        let fixed: CGFloat = editorTop.constant + 2 + SplitDividerView.hotZoneHeight + 4 + 16 + 2 + 6
         let available = bounds.height - fixed
         return max(SplitDividerView.minShelfHeight,
                    min(available * 0.6, available - Self.minEditorHeight))
@@ -504,8 +588,10 @@ final class NoteContentView: NSView {
     @objc private func clearText() {
         let range = NSRange(location: 0, length: textView.string.utf16.count)
         if textView.shouldChangeText(in: range, replacementString: "") {
+            flushSave()
             textView.textStorage?.replaceCharacters(in: range, with: "")
-            textView.didChangeText()   // 留在 Undo 堆疊，可 Cmd+Z 復原
+            textView.didChangeText()
+            flushSave()
             // 渲染態下清空 → 自動回源碼可編輯狀態（Undo 仍可整段復原）
             exitLatexRenderIfNeeded()
             focusEditor()
@@ -753,29 +839,40 @@ final class NoteContentView: NSView {
     func flushSave() {
         saveWorkItem?.cancel()
         saveWorkItem = nil
-        delegate?.noteDidChange(textView.string)
+        library.current.text = textView.string
+        refreshTabs()
     }
 
-    // MARK: - 拖放收納（整個面板都是目標）
-
+    // MARK: - File drags outside the editor and table
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        if let sourceView = sender.draggingSource as? NSView, sourceView.window === window {
-            return []   // 自己拖出的檔案不回收
-        }
-        return sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self],
-                                                       options: [.urlReadingFileURLsOnly: true]) ? .copy : []
+        guard (sender.draggingSource as? NSView)?.window !== window,
+              sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self],
+                options: [.urlReadingFileURLsOnly: true]) else { return [] }
+        return draggingUpdated(sender)
     }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard (sender.draggingSource as? NSView)?.window !== window else { return [] }
+        hoverFiles(at: sender.draggingLocation)
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { leaveShelf() }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if let sourceView = sender.draggingSource as? NSView, sourceView.window === window {
+        let point = sender.draggingLocation
+        let board = sender.draggingPasteboard
+        if !isLatexRendered && scrollView.frame.contains(convert(point, from: nil)) {
+            leaveShelf()
+            return textView.insertPaths(from: board, at: textView.convert(point, from: nil))
+        }
+        guard (sender.draggingSource as? NSView)?.window !== window,
+              !FileShelfStore.shared.add(urls: FileShelfStore.readFileURLs(from: board)).isEmpty else {
+            leaveShelf()
             return false
         }
-        guard let urls = sender.draggingPasteboard.readObjects(
-            forClasses: [NSURL.self],
-            options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty else {
-            return false
-        }
-        return !FileShelfStore.shared.add(urls: urls).isEmpty
+        keepShelfOpen()
+        return true
     }
 }
 
@@ -783,6 +880,7 @@ final class NoteContentView: NSView {
 
 extension NoteContentView: NSTextViewDelegate {
     func textDidChange(_ notification: Notification) {
+        guard notification.object as? NSTextView === textView else { return }
         // 查找開著時編輯文字 → 高亮與計數即時跟隨（不跳轉，避免打斷輸入）
         if let bar = findBar, !bar.isHidden {
             updateFind(keyword: bar.field.stringValue, jump: false)
@@ -790,7 +888,7 @@ extension NoteContentView: NSTextViewDelegate {
         saveWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.delegate?.noteDidChange(self.textView.string)
+            self.flushSave()
         }
         saveWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
@@ -844,5 +942,173 @@ private extension NSLayoutConstraint {
     func withPriority(_ p: NSLayoutConstraint.Priority) -> NSLayoutConstraint {
         priority = p
         return self
+    }
+}
+
+// MARK: - Tabs and per-note actions
+extension NoteContentView {
+    private func setupTabs() {
+        tabs.segmentStyle = .rounded
+        tabs.controlSize = .small
+        tabs.trackingMode = .selectOne
+        tabs.target = self
+        tabs.action = #selector(tabSelected)
+        tabs.translatesAutoresizingMaskIntoConstraints = false
+        tabs.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        addSubview(tabs)
+        NSLayoutConstraint.activate([
+            tabs.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            tabs.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            tabs.topAnchor.constraint(equalTo: topAnchor, constant: 40),
+            tabs.heightAnchor.constraint(equalToConstant: 22)
+        ])
+    }
+
+    private func title(for id: String) -> String {
+        let text = library.title(id)
+        return text.isEmpty ? L10n.noteName + " " + String((library.open.firstIndex(of: id) ?? 0) + 1) : text
+    }
+
+    private func refreshTabs() {
+        let ids = library.open
+        tabs.isHidden = ids.count < 2
+        let top: CGFloat = tabs.isHidden ? 40 : 68
+        if editorTop.constant != top { editorTop.constant = top }
+        guard !tabs.isHidden, let selected = ids.firstIndex(of: library.active) else { return }
+        // A moving window of three titles keeps the 280 pt panel usable even with many notes.
+        let start = max(0, min(selected - 1, ids.count - 3))
+        tabIDs = Array(ids.dropFirst(start).prefix(3))
+        if tabs.segmentCount != tabIDs.count { tabs.segmentCount = tabIDs.count }
+        for (i, id) in tabIDs.enumerated() {
+            let name = title(for: id)
+            let label = String(name.prefix(8)) + (name.count > 8 ? "…" : "")
+            if tabs.label(forSegment: i) != label { tabs.setLabel(label, forSegment: i) }
+            if tabs.toolTip(forSegment: i) != name { tabs.setToolTip(name, forSegment: i) }
+        }
+        tabs.selectedSegment = selected - start
+    }
+
+    private func switchTab(_ change: () -> Void) {
+        if textView.hasMarkedText() { textView.unmarkText() }
+        flushSave()
+        let old = library.active
+        change()
+        guard old != library.active else { return }
+        exitLatexRenderIfNeeded()
+        if findBar?.isHidden == false { closeFind() }
+        textView.breakUndoCoalescing()
+        textView.savedOrigin = scrollView.contentView.bounds.origin
+        window?.makeFirstResponder(nil)
+        if !library.open.contains(old) { editors.removeValue(forKey: old) }
+        if let previous = editors[library.active] {
+            textView = previous
+        } else {
+            textView = NoteEditor()
+            configure(textView, initialText: library.current.text)
+            editors[library.active] = textView
+        }
+        let origin = textView.savedOrigin
+        scrollView.documentView = textView
+        refreshTabs()
+        layoutDidChange()
+        layoutSubtreeIfNeeded()
+        scrollView.contentView.scroll(to: origin)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        focusEditor()
+    }
+
+    func selectTab(_ id: String) { switchTab { library.select(id) } }
+    @objc func addTab() { switchTab { library.create() } }
+    @objc func closeTab() { switchTab { library.close() } }
+    func reopenTab() { if let id = library.closed.first { selectTab(id) } }
+
+    func stepTab(_ delta: Int) {
+        let ids = library.open
+        guard ids.count > 1, let index = ids.firstIndex(of: library.active) else { return }
+        selectTab(ids[(index + delta + ids.count) % ids.count])
+    }
+
+    @objc private func tabSelected() {
+        if tabIDs.indices.contains(tabs.selectedSegment) { selectTab(tabIDs[tabs.selectedSegment]) }
+    }
+
+    @objc private func chooseNote(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { selectTab(id) }
+    }
+
+    @objc private func showNotes() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        @discardableResult func item(_ name: String, _ action: Selector, in parent: NSMenu) -> NSMenuItem {
+            let entry = parent.addItem(withTitle: name, action: action, keyEquivalent: "")
+            entry.target = self
+            return entry
+        }
+        item(L10n.newNote + "    ⌘T", #selector(addTab), in: menu)
+        item(L10n.closeNote, #selector(closeTab), in: menu).isEnabled = library.open.count > 1
+        if !library.closed.isEmpty {
+            let submenu = NSMenu()
+            for id in library.closed {
+                item(title(for: id), #selector(chooseNote(_:)), in: submenu).representedObject = id
+            }
+            menu.addItem(withTitle: L10n.reopenNote, action: nil, keyEquivalent: "").submenu = submenu
+        }
+        menu.addItem(.separator())
+        item(L10n.noteHistory + "…", #selector(showHistory), in: menu)
+        item(L10n.collectText + "    " + HotKeyCombo.collect.displayString, #selector(collect), in: menu)
+        item(L10n.captureText + "    " + HotKeyCombo.ocr.displayString, #selector(capture), in: menu)
+        if library.open.count > 1 {
+            menu.addItem(.separator())
+            for id in library.open {
+                let entry = item(title(for: id), #selector(chooseNote(_:)), in: menu)
+                entry.representedObject = id
+                entry.state = id == library.active ? .on : .off
+            }
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: notesButton.bounds.maxY + 4), in: notesButton)
+    }
+
+    @objc private func collect() { onCollect?() }
+    @objc private func capture() { onCapture?() }
+
+    @objc private func showHistory() {
+        flushSave()
+        let store = library.current
+        store.versions { [weak self] files in
+            guard let self, self.library.current === store else { return }
+            HistoryDialog(files).show(store: store) { [weak self] value in
+                guard let self, self.library.current === store else { NSSound.beep(); return }
+                self.restore(value)
+            }
+        }
+    }
+
+    func restore(_ value: String) {
+        flushSave()
+        exitLatexRenderIfNeeded()
+        textView.breakUndoCoalescing()
+        textView.insertText(value, replacementRange: NSRange(location: 0, length: (textView.string as NSString).length))
+        library.current.save(textView.string, checkpoint: true)
+        focusEditor()
+    }
+
+    /// Capture is tied to the tab active at invocation, even if OCR finishes later.
+    func appendCapture(_ value: String, to id: String) {
+        guard !value.isEmpty else { return }
+        let store = library.store(for: id)
+        let editor = editors[id]
+        if let editor, editor === textView, editor.hasMarkedText() { editor.unmarkText() }
+        let source = editor?.string ?? store.text
+        let addition = (source.isEmpty || source.hasSuffix("\n") ? "" : "\n") + value
+        if let editor {
+            if editor === textView {
+                exitLatexRenderIfNeeded()
+            }
+            editor.breakUndoCoalescing()
+            editor.insertText(addition, replacementRange: NSRange(location: (source as NSString).length, length: 0))
+            editor.breakUndoCoalescing()
+            store.text = editor.string
+        } else { store.text = source + addition }
+        refreshTabs()
     }
 }

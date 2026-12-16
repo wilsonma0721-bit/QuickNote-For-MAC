@@ -100,6 +100,7 @@ final class FloatingPanel: NSPanel {
             } else if key == kVK_ANSI_V {
                 // 剪貼板是檔案/PDF/圖片 → 收進工作區；純文字 → 放行貼進編輯器
                 if FileShelfStore.shared.addFromPasteboard(.general, ignoringText: false) {
+                    noteContentView()?.keepShelfOpen()
                     return true
                 }
             }
@@ -145,6 +146,12 @@ final class FloatingPanel: NSPanel {
         }
         if matches(HotKeyCombo.loadExportMD()) {
             content.exportMarkdown()
+            return true
+        }
+        if flags == .command && code == kVK_ANSI_T { content.addTab(); return true }
+        if flags == [.command, .shift] && code == kVK_ANSI_T { content.reopenTab(); return true }
+        if code == kVK_Tab && (flags == .control || flags == [.control, .shift]) {
+            content.stepTab(flags.contains(.shift) ? -1 : 1)
             return true
         }
         return false
@@ -481,6 +488,7 @@ final class TitleBarDragView: NSView {
 
 final class SplitDividerView: NSView {
 
+    var onToggle: (() -> Void)?
     var onHeightChanged: ((CGFloat) -> Void)?
     var onDragEnded: ((CGFloat) -> Void)?
     var currentHeight: (() -> CGFloat)?
@@ -571,6 +579,7 @@ final class SplitDividerView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 { onToggle?(); return }
         guard let h = currentHeight?() else { return }
         startMouseY = NSEvent.mouseLocation.y
         startHeight = h
