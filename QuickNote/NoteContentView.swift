@@ -505,17 +505,7 @@ final class NoteContentView: NSView {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first(where: { !$0.isEmpty }) ?? "QuickNote"
 
-        var title = firstLine
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .filter { !$0.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) }
-            .trimmingCharacters(in: .whitespaces)
-        // 去掉首尾 . 與 #：防寫出隱藏檔（.env）或無效名（. / ..）
-        while let f = title.first, f == "." || f == "#" { title.removeFirst() }
-        while let l = title.last, l == "." || l == "#" { title.removeLast() }
-        title = title.trimmingCharacters(in: .whitespaces)
-        if title.count > 40 { title = String(title.prefix(40)).trimmingCharacters(in: .whitespaces) }
-        if title.isEmpty { title = "QuickNote" }
+        let title = ExportName.title(firstLine)
 
         let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")

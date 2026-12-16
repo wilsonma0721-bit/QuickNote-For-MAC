@@ -16,7 +16,9 @@ final class NoteStore {
     /// 舊版 UserDefaults 鍵（用於一次性搬移）
     private let legacyKey = "QuickNote.noteText"
 
-    let fileURL: URL = {
+    let fileURL: URL
+    private let defaults: UserDefaults
+    private static let defaultURL: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory,
                                             in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser
@@ -31,16 +33,18 @@ final class NoteStore {
     /// 背景串行寫盤：大文本不卡主執行緒；退出時 flush() 同步落地
     private let ioQueue = DispatchQueue(label: "QuickNote.noteIO", qos: .utility)
 
-    private init() {
+    init(fileURL: URL = NoteStore.defaultURL, defaults: UserDefaults = .standard) {
+        self.fileURL = fileURL
+        self.defaults = defaults
         // 讀本機檔案；不存在時嘗試搬移舊版 UserDefaults 內容
         if let text = try? String(contentsOf: fileURL, encoding: .utf8) {
             cached = text
-        } else if let legacy = UserDefaults.standard.string(forKey: legacyKey) {
+        } else if let legacy = defaults.string(forKey: legacyKey) {
             cached = legacy
             // 只有搬移寫入成功才移除舊鍵；失敗保留舊資料，下次啟動再試
             do {
                 try legacy.write(to: fileURL, atomically: true, encoding: .utf8)
-                UserDefaults.standard.removeObject(forKey: legacyKey)
+                defaults.removeObject(forKey: legacyKey)
             } catch {
                 NSLog("QuickNote: 舊筆記搬移失敗（保留舊資料）：\(error.localizedDescription)")
             }
@@ -52,7 +56,7 @@ final class NoteStore {
     var text: String {
         get { cached }
         set {
-            guard newValue != cached else { return }
+            guard !newValue.utf8.elementsEqual(cached.utf8) else { return }
             cached = newValue
             let u = fileURL
             let v = newValue

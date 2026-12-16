@@ -28,7 +28,9 @@ final class FileShelfStore {
 
     private let listKey = "QuickNote.shelfItems"
 
-    let directory: URL = {
+    let directory: URL
+    private let defaults: UserDefaults
+    private static let defaultURL: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory,
                                             in: .userDomainMask)[0]
         let dir = base.appendingPathComponent("QuickNote/Shelf", isDirectory: true)
@@ -37,8 +39,10 @@ final class FileShelfStore {
         return dir
     }()
 
-    private init() {
-        if let data = UserDefaults.standard.data(forKey: listKey),
+    init(directory: URL = FileShelfStore.defaultURL, defaults: UserDefaults = .standard) {
+        self.directory = directory
+        self.defaults = defaults
+        if let data = defaults.data(forKey: listKey),
            let saved = try? JSONDecoder().decode([Item].self, from: data) {
             // 過濾已不存在的檔案
             items = saved.filter {
@@ -114,10 +118,7 @@ final class FileShelfStore {
         s = String(s.unicodeScalars.filter {
             !CharacterSet.controlCharacters.contains($0)
         })
-        s = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        while s.first == "." { s.removeFirst() }
-        while s.last == "." { s.removeLast() }
-        s = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        s = s.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
         return s.isEmpty ? fallback : s
     }
 
@@ -131,15 +132,13 @@ final class FileShelfStore {
         let stem = rawStem.isEmpty ? cleaned : rawStem
 
         pendingLock.lock()
-        let reserved = reservedNames
-        let known = knownNames
-        pendingLock.unlock()
+        defer { pendingLock.unlock() }
 
         let excluded = excludingPath?.lowercased()
         func isTaken(_ candidate: String) -> Bool {
             let lower = candidate.lowercased()
-            if reserved.contains(lower) { return true }
-            if known.contains(lower) {
+            if reservedNames.contains(lower) { return true }
+            if knownNames.contains(lower) {
                 let path = directory.appendingPathComponent(candidate).standardizedFileURL.path.lowercased()
                 if path != excluded { return true }
             }
@@ -156,9 +155,7 @@ final class FileShelfStore {
             candidate = ext.isEmpty ? "\(stem)-\(counter)" : "\(stem)-\(counter).\(ext)"
             counter += 1
         }
-        pendingLock.lock()
         reservedNames.insert(candidate.lowercased())
-        pendingLock.unlock()
         return candidate
     }
 
@@ -360,7 +357,7 @@ final class FileShelfStore {
 
     private func persist() {
         if let data = try? JSONEncoder().encode(items) {
-            UserDefaults.standard.set(data, forKey: listKey)
+            defaults.set(data, forKey: listKey)
         }
     }
 
