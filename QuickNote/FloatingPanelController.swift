@@ -21,7 +21,6 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
         static let legacyTop = "QuickNote.panelTop"
     }
 
-    private let defaultSize = NSSize(width: 360, height: 480)
 
     private let panel: FloatingPanel
     private let contentView: NoteContentView
@@ -35,7 +34,7 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
     // MARK: - 初始化
 
     override init() {
-        let frame = Self.restoredFrame(defaultSize: defaultSize)
+        let frame = Self.restoredFrame()
         panel = FloatingPanel(contentRect: frame)
         contentView = NoteContentView(initialText: store.text)
         super.init()
@@ -55,9 +54,7 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
             contentView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
         ])
         panel.contentView = container
-        // 內容尺寸上下限與 panel.minSize/maxSize 一致（邊框less下兩者等價，顯式對齊防歧義）
-        panel.contentMinSize = NSSize(width: 280, height: 320)
-        panel.contentMaxSize = NSSize(width: 1200, height: 1600)
+        panel.contentMinSize = FloatingPanel.minimumSize
 
         // 邊角縮放結束 → 立即持久化完整 frame
         panel.onEdgeResizeEnded = { [weak self] in
@@ -128,13 +125,15 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
     }
 
-    /// 重設位置：主螢幕右上區域、預設尺寸
+    private static func defaultFrame() -> NSRect {
+        let vf = fallbackVisibleFrame()
+        let size = FloatingPanel.initialSize
+        return NSRect(x: vf.maxX - size.width - 24, y: vf.maxY - size.height - 60,
+                      width: size.width, height: size.height)
+    }
+
     func resetPosition() {
-        let vf = Self.fallbackVisibleFrame()
-        let frame = NSRect(x: vf.maxX - defaultSize.width - 24,
-                           y: vf.maxY - defaultSize.height - 60,
-                           width: defaultSize.width,
-                           height: defaultSize.height)
+        let frame = Self.defaultFrame()
         panel.setFrame(frame, display: panel.isVisible, animate: false)
         persistFrame()
     }
@@ -185,7 +184,7 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
     }
 
     /// 恢復 frame：新鍵 → 舊三鍵一次性遷移 → 預設位置；一律經安全校正
-    private static func restoredFrame(defaultSize: NSSize) -> NSRect {
+    private static func restoredFrame() -> NSRect {
         let d = UserDefaults.standard
         var frame: NSRect
 
@@ -204,43 +203,39 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
             d.removeObject(forKey: DefaultsKey.legacyHeight)
             d.removeObject(forKey: DefaultsKey.legacyTop)
         } else {
-            let vf = fallbackVisibleFrame()
-            frame = NSRect(x: vf.maxX - defaultSize.width - 24,
-                           y: vf.maxY - defaultSize.height - 60,
-                           width: defaultSize.width, height: defaultSize.height)
+            frame = defaultFrame()
         }
-        return safeFrame(frame, defaultSize: defaultSize)
+        return safeFrame(frame)
     }
 
     /// 安全校正：與任一螢幕 visibleFrame 至少保留標題列可拖区域重疊；
     /// 完全出界 → 夾回主螢幕。只在恢復/螢幕變更時呼叫，不干預使用者拖曳。
     private func clampFrameToScreens() {
         guard !NSScreen.screens.isEmpty else { return }   // 螢幕瞬時為空：不動視窗
-        let safe = Self.safeFrame(panel.frame, defaultSize: defaultSize)
+        let safe = Self.safeFrame(panel.frame)
         if safe != panel.frame {
             panel.setFrame(safe, display: panel.isVisible, animate: false)
             persistFrame()
         }
     }
 
-    private static func safeFrame(_ frame: NSRect, defaultSize: NSSize) -> NSRect {
+    private static func safeFrame(_ frame: NSRect) -> NSRect {
         var f = frame
         // 座標非有限值（存檔損壞）→ 直接回預設位置
         if !f.origin.x.isFinite || !f.origin.y.isFinite
             || !f.size.width.isFinite || !f.size.height.isFinite {
-            let vf = fallbackVisibleFrame()
-            return NSRect(x: vf.maxX - defaultSize.width - 24,
-                          y: vf.maxY - defaultSize.height - 60,
-                          width: defaultSize.width, height: defaultSize.height)
+            return defaultFrame()
         }
-        // 夾緊最小與最大尺寸（與 FloatingPanel.minSize/maxSize 一致）
-        f.size.width = min(max(f.width, 280), 1200)
-        f.size.height = min(max(f.height, 320), 1600)
+        let minimum = FloatingPanel.minimumSize
+        let screens = NSScreen.screens.map(\.visibleFrame)
+        let limit = screens.reduce(fallbackVisibleFrame()) { $0.union($1) }
+        f.size.width = min(max(f.width, minimum.width), limit.width)
+        f.size.height = min(max(f.height, minimum.height), limit.height)
 
         // 標題列須保留 ≥60×20 可拖拽交集（只露 1px 不算可見）
         let titleBar = NSRect(x: f.minX, y: f.maxY - 40, width: f.width, height: 40)
-        let overlaps = NSScreen.screens.contains {
-            let inter = $0.visibleFrame.intersection(titleBar)
+        let overlaps = screens.contains {
+            let inter = $0.intersection(titleBar)
             return inter.width >= 60 && inter.height >= 20
         }
         if overlaps { return f }

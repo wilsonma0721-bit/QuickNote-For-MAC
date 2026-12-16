@@ -14,6 +14,10 @@ import Carbon.HIToolbox   // kVK_Return 等硬體鍵碼
 
 final class FloatingPanel: NSPanel {
 
+    static let minimumSize = NSSize(width: 280, height: 320)
+    static let initialSize = NSSize(width: 360, height: 480)
+    private var frameBeforeFill: NSRect?
+
     init(contentRect: NSRect) {
         // 不含 .resizable：原生邊框縮放會截胡事件並與 Auto Layout 打架，
         // 八方向縮放 100% 由 EdgeResizeContainerView 統一接管
@@ -38,8 +42,7 @@ final class FloatingPanel: NSPanel {
         acceptsMouseMovedEvents = true        // 未聚焦也派送 mouseMoved → 邊緣游標即時切換
         animationBehavior = .none
 
-        minSize = NSSize(width: 280, height: 320)
-        maxSize = NSSize(width: 1200, height: 1600)
+        minSize = Self.minimumSize
     }
 
     override var canBecomeKey: Bool { true }
@@ -189,20 +192,31 @@ final class FloatingPanel: NSPanel {
     }
 
     private func scalePanel(by factor: CGFloat) {
-        var f = frame
-        let center = NSPoint(x: f.midX, y: f.midY)
-        f.size.width = min(max(f.width * factor, minSize.width), maxSize.width)
-        f.size.height = min(max(f.height * factor, minSize.height), maxSize.height)
-        f.origin = NSPoint(x: center.x - f.width / 2, y: center.y - f.height / 2)
-        setFrame(clampToScreen(f), display: true, animate: false)
+        resizeCentered(NSSize(width: max(frame.width * factor, minSize.width),
+                              height: max(frame.height * factor, minSize.height)))
     }
 
-    private func resetPanelSize() {
-        var f = frame
-        let center = NSPoint(x: f.midX, y: f.midY)
-        f.size = NSSize(width: 360, height: 480)
-        f.origin = NSPoint(x: center.x - f.width / 2, y: center.y - f.height / 2)
-        setFrame(clampToScreen(f), display: true, animate: false)
+    private func resetPanelSize() { resizeCentered(Self.initialSize) }
+
+    private func resizeCentered(_ size: NSSize) {
+        let origin = NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2)
+        setFrame(clampToScreen(NSRect(origin: origin, size: size)), display: true)
+    }
+
+    func toggleFill() {
+        guard let target = (screen ?? NSScreen.main)?.visibleFrame else { return }
+        if frame.equalTo(target) {
+            if let previous = frameBeforeFill {
+                setFrame(clampToScreen(previous), display: true)
+            } else {
+                resetPanelSize()
+            }
+            frameBeforeFill = nil
+        } else {
+            frameBeforeFill = frame
+            setFrame(target, display: true)
+        }
+        onEdgeResizeEnded?()
     }
 }
 
@@ -411,29 +425,20 @@ final class EdgeResizeContainerView: NSView {
         let dx = current.x - startMouseLocation.x
         let dy = current.y - startMouseLocation.y
 
+        // 夾緊後再計算起點，保持對側邊緣不動。
+        let limit = panel.screen?.visibleFrame.size ?? panel.maxSize
         var newFrame = startFrame
-        let minS = panel.minSize, maxS = panel.maxSize
-
-        // 水平：拖哪邊動哪邊，對側邊緣死鎖為錨點
-        if activeEdges.contains(.right) {
-            let w = min(max(startFrame.width + dx, minS.width), maxS.width)
-            newFrame.size.width = w
-            newFrame.origin.x = startFrame.minX
-        } else if activeEdges.contains(.left) {
-            let w = min(max(startFrame.width - dx, minS.width), maxS.width)
-            newFrame.size.width = w
-            newFrame.origin.x = startFrame.maxX - w
+        let left = activeEdges.contains(.left)
+        let bottom = activeEdges.contains(.bottom)
+        if left || activeEdges.contains(.right) {
+            let width = startFrame.width + (left ? -dx : dx)
+            newFrame.size.width = min(max(width, panel.minSize.width), max(limit.width, startFrame.width))
+            if left { newFrame.origin.x = startFrame.maxX - newFrame.width }
         }
-
-        // 垂直：螢幕 Y 向上為正
-        if activeEdges.contains(.top) {
-            let h = min(max(startFrame.height + dy, minS.height), maxS.height)
-            newFrame.size.height = h
-            newFrame.origin.y = startFrame.minY
-        } else if activeEdges.contains(.bottom) {
-            let h = min(max(startFrame.height - dy, minS.height), maxS.height)
-            newFrame.size.height = h
-            newFrame.origin.y = startFrame.maxY - h
+        if bottom || activeEdges.contains(.top) {
+            let height = startFrame.height + (bottom ? -dy : dy)
+            newFrame.size.height = min(max(height, panel.minSize.height), max(limit.height, startFrame.height))
+            if bottom { newFrame.origin.y = startFrame.maxY - newFrame.height }
         }
 
         panel.setFrame(newFrame, display: true, animate: false)
@@ -460,6 +465,10 @@ final class TitleBarDragView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeKey()
+        if event.clickCount == 2, let panel = window as? FloatingPanel {
+            panel.toggleFill()
+            return
+        }
         // WindowServer 原生拖曳：全螢幕任意 2D、跨螢幕、系統級跟手
         window?.performDrag(with: event)
     }
@@ -485,7 +494,7 @@ final class SplitDividerView: NSView {
     private var startHeight: CGFloat = 0
 
     static let hotZoneHeight: CGFloat = 8
-    static let minShelfHeight: CGFloat = 80
+    static let minShelfHeight: CGFloat = 0
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -534,6 +543,11 @@ final class SplitDividerView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
+
+    // 線條和握把只負責繪製，整個熱區都由分隔線接收拖曳。
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .resizeUpDown)

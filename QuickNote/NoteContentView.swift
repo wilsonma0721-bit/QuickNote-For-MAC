@@ -187,7 +187,7 @@ final class NoteContentView: NSView {
 
         // 頂欄乾淨重構：無 NSStackView、無任何子視圖反指窗口寬度的比例約束。
         // 控件直接掛 titleDragView（空白點擊仍落到 TitleBarDragView.mouseDown），
-        // 全部用相對 titleDragView 的直接約束 → 280–1200pt 任意橫向拉伸零阻力
+        // 全部用相對 titleDragView 的直接約束 → 280pt 以上 任意橫向拉伸零阻力
         for v in [title, alphaSlider, settingsButton, copyButton, clearButton] as [NSView] {
             // 直接約束佈局的控件全部關閉 autoresizing mask，尤其標題不可漏設，
             // 否則初始 frame 轉成的約束會與 leading / centerY 衝突，造成文字漂移。
@@ -407,7 +407,7 @@ final class NoteContentView: NSView {
             divider.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             divider.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             divider.heightAnchor.constraint(equalToConstant: SplitDividerView.hotZoneHeight),
-            divider.bottomAnchor.constraint(equalTo: shelfHeader.topAnchor, constant: -4),
+
 
             shelfHeader.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             shelfHeader.bottomAnchor.constraint(equalTo: shelfView.topAnchor, constant: -2),
@@ -425,12 +425,27 @@ final class NoteContentView: NSView {
             scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 80).withPriority(NSLayoutConstraint.Priority(999)),
         ])
 
+        // 收起時把握把留在視窗縮放熱區上方，仍可向上拖回。
+        let expanded = divider.bottomAnchor.constraint(equalTo: shelfHeader.topAnchor, constant: -4)
+        let collapsed = divider.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10)
+        func setCollapsed(_ view: NoteContentView, _ hidden: Bool) {
+            (hidden ? expanded : collapsed).isActive = false
+            (hidden ? collapsed : expanded).isActive = true
+            view.shelfHeader.isHidden = hidden
+            view.pasteShelfButton.isHidden = hidden
+            view.clearShelfButton.isHidden = hidden
+            view.shelfView.isHidden = hidden
+        }
+        setCollapsed(self, shelfHeightConstraint.constant == 0)
+
         divider.currentHeight = { [weak self] in
             self?.shelfHeightConstraint.constant ?? 120
         }
         divider.maxHeight = { [weak self] in self?.maxShelfHeight() ?? 400 }
         divider.onHeightChanged = { [weak self] h in
-            self?.shelfHeightConstraint.constant = h
+            guard let self else { return }
+            if self.shelfView.isHidden != (h == 0) { setCollapsed(self, h == 0) }
+            self.shelfHeightConstraint.constant = h
         }
         divider.onDragEnded = { [weak self] h in
             UserDefaults.standard.set(Double(h), forKey: Self.shelfHeightKey)
@@ -499,13 +514,9 @@ final class NoteContentView: NSView {
 
     /// 共用匯出路徑產生器：首個非空行清洗為合法檔名，「下載」資料夾自動防重名遞增（-2、-3…）
     private func makeExportURL(forText text: String, fileExtension ext: String) -> URL? {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-
-        let firstLine = text.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .first(where: { !$0.isEmpty }) ?? "QuickNote"
-
-        let title = ExportName.title(firstLine)
+        guard let range = text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted) else { return nil }
+        let firstLine = text[range.lowerBound...].prefix { !$0.isNewline }
+        let title = ExportName.title(String(firstLine))
 
         let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")

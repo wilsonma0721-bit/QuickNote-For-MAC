@@ -73,4 +73,13 @@ for name in [String(repeating: "a", count: 251),
         precondition(item.fileName.utf8.count <= 255 && item.fileName.hasSuffix(suffix))
     }
 }
+
+// Old versions used an opaque filename and a separate display name.
+let legacy = FileShelfStore.Item(fileName: "legacy-id", displayName: "旧笔记.txt", addedAt: Date())
+try Data([42]).write(to: shelfDir.appendingPathComponent(legacy.fileName))
+defaults.set(try JSONEncoder().encode([legacy]), forKey: "QuickNote.shelfItems")
+let migrated = FileShelfStore(directory: shelfDir, defaults: defaults)
+precondition(migrated.items.first?.fileName == legacy.displayName)
+let migratedBytes = try Data(contentsOf: shelfDir.appendingPathComponent(legacy.displayName))
+precondition(migratedBytes == Data([42]))
 print("Regression tests passed")

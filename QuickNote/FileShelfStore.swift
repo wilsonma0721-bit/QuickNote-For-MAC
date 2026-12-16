@@ -168,6 +168,33 @@ final class FileShelfStore {
 
     // MARK: - 舊資料遷移
 
+    private func commitRename(at index: Int, to name: String) throws {
+        let item = items[index]
+        let source = url(for: item)
+        let target = directory.appendingPathComponent(name)
+        let fm = FileManager.default
+        if source.path != target.path {
+            if source.path.lowercased() == target.path.lowercased() {
+                // APFS 大小寫更名需中轉，第二步失敗時先還原原檔。
+                let temp = directory.appendingPathComponent(".rename_" + UUID().uuidString)
+                try fm.moveItem(at: source, to: temp)
+                do { try fm.moveItem(at: temp, to: target) }
+                catch {
+                    try fm.moveItem(at: temp, to: source)
+                    throw error
+                }
+            } else {
+                try fm.moveItem(at: source, to: target)
+            }
+        }
+        items[index] = Item(fileName: name, displayName: name, addedAt: item.addedAt)
+        pendingLock.lock()
+        reservedNames.remove(name.lowercased())
+        knownNames.remove(item.fileName.lowercased())
+        knownNames.insert(name.lowercased())
+        pendingLock.unlock()
+    }
+
     /// 把歷史遺留的 UUID 前綴檔名一次性搬成與顯示名一致；失敗條目保留不丟資料。
     private func migrateLegacyItemsIfNeeded() {
         var changed = false
@@ -182,20 +209,7 @@ final class FileShelfStore {
                 continue
             }
             do {
-                if oldURL.standardizedFileURL.path.lowercased() == newURL.standardizedFileURL.path.lowercased() {
-                    // 大小寫兩階段搬移，避免 APFS 不分大小寫卷宗上失敗
-                    let temp = directory.appendingPathComponent(".migrate_\(UUID().uuidString)")
-                    try FileManager.default.moveItem(at: oldURL, to: temp)
-                    try FileManager.default.moveItem(at: temp, to: newURL)
-                } else {
-                    try FileManager.default.moveItem(at: oldURL, to: newURL)
-                }
-                items[idx] = Item(fileName: finalName, displayName: finalName, addedAt: item.addedAt)
-                pendingLock.lock()
-                reservedNames.remove(finalName.lowercased())
-                knownNames.remove(item.fileName.lowercased())
-                knownNames.insert(finalName.lowercased())
-                pendingLock.unlock()
+                try commitRename(at: idx, to: finalName)
                 changed = true
             } catch {
                 releaseReservedName(finalName)
@@ -374,24 +388,9 @@ final class FileShelfStore {
         let oldURL = url(for: item)
         let finalName = reserveUniqueFileName(desiredRawName: cleaned,
                                               excludingPath: oldURL.path)
-        let newURL = directory.appendingPathComponent(finalName)
         do {
-            if oldURL.standardizedFileURL.path != newURL.standardizedFileURL.path {
-                if oldURL.standardizedFileURL.path.lowercased() == newURL.standardizedFileURL.path.lowercased() {
-                    let temp = directory.appendingPathComponent(".rename_\(UUID().uuidString)")
-                    try FileManager.default.moveItem(at: oldURL, to: temp)
-                    try FileManager.default.moveItem(at: temp, to: newURL)
-                } else {
-                    try FileManager.default.moveItem(at: oldURL, to: newURL)
-                }
-            }
-            let updated = Item(fileName: finalName, displayName: finalName, addedAt: item.addedAt)
-            items[idx] = updated
-            pendingLock.lock()
-            reservedNames.remove(finalName.lowercased())
-            knownNames.remove(item.fileName.lowercased())
-            knownNames.insert(finalName.lowercased())
-            pendingLock.unlock()
+            try commitRename(at: idx, to: finalName)
+            let updated = items[idx]
             persist()
             onChange?()
             return updated
