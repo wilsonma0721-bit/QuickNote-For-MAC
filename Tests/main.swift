@@ -1,5 +1,5 @@
 // swiftc QuickNote/{NoteStore,FileShelfStore,L10n,ExportName}.swift Tests/main.swift -o /tmp/qn-tests && /tmp/qn-tests
-import Foundation
+import AppKit
 
 let fm = FileManager.default
 let id = UUID().uuidString
@@ -38,4 +38,30 @@ precondition(names.count == 40 && names.contains("same-40.txt"))
 let contents = try restored.items.map { try String(contentsOf: restored.url(for: $0), encoding: .utf8) }
 precondition(contents.filter { $0 == "original" }.count == 20)
 precondition(contents.filter { $0 == "paste" }.count == 20)
+
+let board = NSPasteboard.withUniqueName()
+defer { board.releaseGlobally() }
+board.setString("笔记🙂", forType: .string)
+precondition(!restored.addFromPasteboard(board))
+precondition(restored.addFromPasteboard(board, ignoringText: true))
+let pasted = restored.items.last!
+let renamed = restored.rename(pasted, to: "same.txt")!
+precondition(renamed.fileName == "same-41.txt")
+let upper = restored.rename(renamed, to: "SAME-41.TXT")!
+let pastedText = try String(contentsOf: restored.url(for: upper), encoding: .utf8)
+precondition(pastedText == "笔记🙂")
+board.clearContents()
+board.writeObjects([source as NSURL])
+precondition(restored.addFromPasteboard(board))
+restored.waitForPendingIO()
+precondition(restored.items.count == 42)
+precondition(restored.add(urls: [restored.url(for: upper)]).isEmpty)
+board.clearContents()
+let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+board.setData(bitmap.tiffRepresentation!, forType: .tiff)
+precondition(restored.addFromPasteboard(board))
+let image = restored.url(for: restored.items.last!)
+precondition(image.pathExtension == "png" && NSImage(contentsOf: image) != nil)
 print("Regression tests passed")
