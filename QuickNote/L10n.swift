@@ -54,6 +54,10 @@ final class L10n {
         case captureMissing
         case ocrMissing
         case saveError
+        case stableTransparency
+        case previewVersion
+        case backToVersions
+        case versionUnavailable
         case shelfTip
         case menuShowPanel
         case menuHidePanel
@@ -200,6 +204,10 @@ final class L10n {
             .captureMissing: "無法讀取選取文字。請選取文字後重試，或使用「服務」選單。",
             .ocrMissing: "未能辨識文字。請重新框選或檢查螢幕錄製權限。",
             .saveError: "未能儲存便箋，請檢查可用空間與權限。",
+            .stableTransparency: "穩定透明（關閉模糊）",
+            .previewVersion: "空白鍵預覽",
+            .backToVersions: "空白鍵返回列表",
+            .versionUnavailable: "此版本已無法讀取。",
             .shelfTip: "將檔案拖到此處收納，拖到正文插入路徑。雙擊收合或展開。",
             .menuShowPanel: "顯示面板（%@）", .menuHidePanel: "隱藏面板（%@）",
             .menuResetPosition: "重設位置", .menuHotKeySettings: "快捷鍵設定…",
@@ -301,6 +309,10 @@ final class L10n {
             .captureMissing: "无法读取选中文字。请选中文字后重试，或使用“服务”菜单。",
             .ocrMissing: "未能识别文字。请重新框选或检查屏幕录制权限。",
             .saveError: "无法保存便签，请检查可用空间和权限。",
+            .stableTransparency: "稳定透明（关闭模糊）",
+            .previewVersion: "空格预览",
+            .backToVersions: "空格返回列表",
+            .versionUnavailable: "无法读取此版本。",
             .shelfTip: "将文件拖到这里收纳，拖到正文插入路径。双击收起或展开。",
             .menuShowPanel: "显示面板（%@）", .menuHidePanel: "隐藏面板（%@）",
             .menuResetPosition: "重置位置", .menuHotKeySettings: "快捷键设置…",
@@ -402,6 +414,10 @@ final class L10n {
             .captureMissing: "Select text and try again, or use the Services menu.",
             .ocrMissing: "No text recognized. Try a different area or check Screen Recording permission.",
             .saveError: "Could not save this note. Check storage and permissions.",
+            .stableTransparency: "Stable Transparency (No Blur)",
+            .previewVersion: "Space to preview",
+            .backToVersions: "Space to return",
+            .versionUnavailable: "This version is no longer available.",
             .shelfTip: "Drop here to keep a copy, or onto the note to insert the path. Double-click to toggle.",
             .menuShowPanel: "Show Panel (%@)", .menuHidePanel: "Hide Panel (%@)",
             .menuResetPosition: "Reset Position", .menuHotKeySettings: "Hot Key Settings…",
@@ -503,6 +519,10 @@ final class L10n {
             .captureMissing: "文字を選択して再試行するか、サービスメニューをご利用ください。",
             .ocrMissing: "範囲を選び直すか、画面収録の権限をご確認ください。",
             .saveError: "保存できません。空き容量と権限をご確認ください。",
+            .stableTransparency: "透明表示を安定化（ぼかしなし）",
+            .previewVersion: "スペースでプレビュー",
+            .backToVersions: "スペースで一覧に戻る",
+            .versionUnavailable: "このバージョンを読み込めません。",
             .shelfTip: "ここにドロップして保管。本文にドロップするとパスを挿入。ダブルクリックで開閉。",
             .menuShowPanel: "パネルを表示（%@）",
             .menuHidePanel: "パネルを非表示（%@）",
@@ -646,6 +666,10 @@ final class L10n {
             .captureMissing: "텍스트를 선택하고 재시도하거나 서비스 메뉴를 사용하세요.",
             .ocrMissing: "영역을 다시 선택하거나 화면 기록 권한을 확인하세요.",
             .saveError: "저장할 수 없습니다. 공간과 권한을 확인하세요.",
+            .stableTransparency: "투명도 안정화 (흐림 끄기)",
+            .previewVersion: "스페이스로 미리보기",
+            .backToVersions: "스페이스로 목록 보기",
+            .versionUnavailable: "이 버전을 읽을 수 없습니다.",
             .shelfTip: "여기에 놓으면 보관하고 본문에 놓으면 경로가 삽입됩니다. 두 번 클릭해 열거나 닫으세요.",
             .menuShowPanel: "패널 표시(%@)",
             .menuHidePanel: "패널 숨기기(%@)",
@@ -914,6 +938,10 @@ final class L10n {
     static var captureMissing: String { string(.captureMissing) }
     static var ocrMissing: String { string(.ocrMissing) }
     static var saveError: String { string(.saveError) }
+    static var stableTransparency: String { string(.stableTransparency) }
+    static var previewVersion: String { string(.previewVersion) }
+    static var backToVersions: String { string(.backToVersions) }
+    static var versionUnavailable: String { string(.versionUnavailable) }
     static var shelfTip: String { string(.shelfTip) }
     static var cancelButton: String { string(.cancelButton) }
 

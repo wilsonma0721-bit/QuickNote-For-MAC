@@ -1,3 +1,4 @@
+import PDFKit
 extension NoteContentView {
     var editor: NSTextView { textView }
     func checkFind() {
@@ -137,5 +138,90 @@ extension NoteContentView {
         reopenTab()
         check(editor.string == "tab-0", "reopen after buffer release")
         selectTab(note)
+    }
+}
+
+extension NoteContentView {
+    func testEmptyExports() {
+        addTab()
+        for (i, raw) in ["", " \t\r\n　", ""].enumerated() {
+            textView.string = raw
+            exportMarkdown()
+            exportPDF()
+            let file = root.appendingPathComponent(i == 0 ? "QuickNote" : "QuickNote-\(i+1)")
+            let bytes = try? Data(contentsOf: file.appendingPathExtension("md"))
+            let pdf = PDFDocument(url: file.appendingPathExtension("pdf"))
+            let page = pdf?.page(at: 0)
+            let box = page?.bounds(for: .mediaBox) ?? .zero
+            check(bytes == Data(raw.utf8), "blank Markdown preserves bytes \(i)")
+            check(pdf?.pageCount == 1 && (page?.string ?? "").isEmpty &&
+                  abs(box.width - 595.28) < 0.1 && abs(box.height - 841.89) < 0.1, "blank A4 PDF \(i)")
+        }
+        closeTab()
+    }
+
+    func testHistoryUI() {
+        addTab()
+        let other = "备忘录 · 上一个版本\nAnother version"
+        let longNote = "设计讨论与跟进事项\n" + String(repeating: "Long line 中文 test 📝\n", count: 10000) + "END-终点"
+        for n in 1...7 { restore("Meeting notes \(n)\n" + String(repeating: "item ", count: 100 * n)) }
+        restore(other)
+        restore(longNote)
+        restore("current")
+        showHistory()
+        spin { self.historyDialog != nil }
+        guard let dialog = historyDialog else { check(false, "history appeared"); return }
+        dialog.testReader(longNote: longNote, other: other)
+        spin { self.historyDialog == nil }
+        check(textView.string == other, "restore only the selected version")
+        textView.undoManager?.undo()
+        check(textView.string == "current", "undo history dialog restore")
+        closeTab()
+    }
+
+    func testOpacity() {
+        let original = glassAlpha
+        let stable = effectView.stable
+        defer { glassAlpha = original; effectView.stable = stable }
+        addTab()
+        restore("项目进度\n周五整理会议笔记")
+        addTab()
+        restore("周末安排\n周六去公园")
+        stepTab(-1)
+        let buttons = tabs.subviews.compactMap { $0 as? NSButton }
+        check(buttons.count == 3 && buttons[1].title == "项目进度", "tab strip with current titles")
+        effectView.stable = false
+        for alpha in [0.2, 0.97] {
+            glassAlpha = alpha
+            check(effectView.alphaValue == alpha && tabs.backgroundOpacity == alpha && textView.alphaValue == 1,
+                  "tab opacity tracks background without fading text")
+            screenshot(self, "tabs-\(alpha)")
+        }
+        buttons.last?.performClick(nil)
+        check(textView.string.hasPrefix("周末安排"), "tab click")
+        let notify = { NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil) }
+        for _ in 0..<100 { notify() }
+        check(effectView.isFlat, "Space transition uses stable tint")
+        spin { !self.effectView.isFlat }
+        check(!effectView.isFlat && effectView.alphaValue == 0.97, "restore glass with original opacity")
+        notify()
+        effectView.stable = true
+        notify()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        check(effectView.isFlat, "pending callback respects stable mode")
+        effectView.stable = false
+        check(!effectView.isFlat, "switch glass back on")
+        closeTab()
+        closeTab()
+    }
+
+    func checkControlInsets(in container: EdgeResizeContainerView) {
+        layoutSubtreeIfNeeded()
+        let clear = clearButton.convert(clearButton.bounds, to: container)
+        check(clear.maxX <= container.bounds.maxX - EdgeResizeContainerView.cornerSize, "clear outside corner")
+        openFind()
+        layoutSubtreeIfNeeded()
+        check(findBar!.frame.maxX <= bounds.maxX - EdgeResizeContainerView.cornerSize, "find outside corner")
+        closeFind()
     }
 }

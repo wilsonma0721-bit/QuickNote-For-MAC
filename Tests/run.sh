@@ -11,7 +11,9 @@ cp QuickNote/*.swift "$tmp/src/"
 # Same-file private access for UI tests, no test code in the release.
 cat Tests/Integration/Checks.swift >> "$tmp/src/NoteContentView.swift"
 cat Tests/Integration/Services.swift >> "$tmp/src/AppDelegate.swift"
-cp Tests/Integration/main.swift "$tmp/src/main.swift"
+cat Tests/Integration/HistoryChecks.swift >> "$tmp/src/HistoryDialog.swift"
+cp Tests/Integration/{main,ResizeChecks}.swift "$tmp/src/"
+export QUICKNOTE_TEST_VERSION=$(/usr/bin/plutil -extract CFBundleShortVersionString raw QuickNote/Info.plist)
 swiftc -j 5 -O -target arm64-apple-macos13.0 "$tmp/src/"*.swift -o "$tmp/integration"
 export CFFIXED_USER_HOME="$tmp/home"
 cd "$tmp/home/Downloads"

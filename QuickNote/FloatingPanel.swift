@@ -3,7 +3,7 @@
 //  QuickNote
 //
 //  自由懸浮面板（精簡版）：
-//  ・無邊框 + .resizable：四邊/四角由 macOS 原生縮放
+//  ・無邊框，四邊和四角由 EdgeResizeContainerView 處理縮放
 //  ・移動：TitleBarDragView.mouseDown → window.performDrag(with:)，
 //    交由 WindowServer 原生處理（全螢幕 2D、跨多螢幕、順滑跟手）
 //  ・不再有右緣吸附、自訂縮放條、手寫座標運算
@@ -31,7 +31,9 @@ final class FloatingPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         isOpaque = false
-        backgroundColor = .clear
+        // A completely transparent rounded cutout can pass the click to a window below.
+        // Keep a nearly invisible backing under the corners as well as the content.
+        backgroundColor = NSColor(white: 0.5, alpha: 0.015)
         hasShadow = true
         isMovable = true
         isMovableByWindowBackground = false   // 只允許標題列拖曳，防選字/拖檔誤移
@@ -227,7 +229,7 @@ final class FloatingPanel: NSPanel {
     }
 }
 
-// MARK: - 八方向縮放（四邊 6pt + 四角 12×12pt，未聚焦懸停即生效）
+// MARK: - 八方向縮放
 
 /// 邊/角方向組合：兩個方向同時成立即為邊角
 struct ResizeEdges: OptionSet {
@@ -245,8 +247,10 @@ struct ResizeEdges: OptionSet {
 /// ・拖曳全程螢幕全域座標，對角邊緣固定錨點 + clamp → 撞最小尺寸不漂移
 final class EdgeResizeContainerView: NSView {
 
-    private static let edgeWidth: CGFloat = 8      // 四邊感應寬
-    private static let cornerSize: CGFloat = 14    // 四角感應正方形（優先判定）
+    private static let edgeWidth: CGFloat = 8
+    static let cornerSize: CGFloat = 24
+    static let controlInset = cornerSize + 2
+    private var hoverArea: NSTrackingArea?
 
     private var activeEdges: ResizeEdges = []
     private var resizing = false
@@ -260,7 +264,7 @@ final class EdgeResizeContainerView: NSView {
     /// 例如編輯器或列表，導致邊緣無法縮放）
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        if bounds.contains(local), !edges(at: local).isEmpty {
+        if !edges(at: local).isEmpty {
             return self
         }
         return super.hitTest(point)
@@ -268,11 +272,18 @@ final class EdgeResizeContainerView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds,
-                                       options: [.activeAlways, .mouseMoved, .mouseEnteredAndExited,
-                                                 .cursorUpdate, .inVisibleRect],
-                                       owner: self))
+        guard hoverArea == nil else { return }
+        // inVisibleRect follows live resize. Replacing the tracking area on every
+        // frame can lose its enter event on a non-activating panel.
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.activeAlways, .mouseMoved, .mouseEnteredAndExited,
+                                            .cursorUpdate, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        updateResizeCursor(event)
     }
 
     /// 從縮放邊直接移出視窗：復位邊緣狀態與游標（縮放拖曳中不干預）
@@ -284,56 +295,42 @@ final class EdgeResizeContainerView: NSView {
         super.mouseExited(with: event)
     }
 
-    /// 熱區命中：角落 12×12 優先，其次四邊 6pt；中央回空集合
-    private func edges(at point: NSPoint) -> ResizeEdges {
-        let b = bounds
-        var result: ResizeEdges = []
-
-        let nearLeft = point.x <= Self.cornerSize
-        let nearRight = point.x >= b.width - Self.cornerSize
-        let nearBottom = point.y <= Self.cornerSize
-        let nearTop = point.y >= b.height - Self.cornerSize
-
-        // 角落優先（12×12 正方形）
-        if nearLeft && nearTop { return [.top, .left] }
-        if nearRight && nearTop { return [.top, .right] }
-        if nearLeft && nearBottom { return [.bottom, .left] }
-        if nearRight && nearBottom { return [.bottom, .right] }
-
-        // 四邊（6pt）
-        if point.x <= Self.edgeWidth { result.insert(.left) }
-        if point.x >= b.width - Self.edgeWidth { result.insert(.right) }
-        if point.y <= Self.edgeWidth { result.insert(.bottom) }
-        if point.y >= b.height - Self.edgeWidth { result.insert(.top) }
-        return result
+    // Use the same inclusive geometry for hover, mouse down and hit testing.
+    // NSRect.contains omits the top and right boundary in an unflipped view.
+    func edges(at point: NSPoint) -> ResizeEdges {
+        let x = point.x - bounds.minX, y = point.y - bounds.minY
+        let right = bounds.width - x, top = bounds.height - y
+        let dx = min(x, right), dy = min(y, top)
+        guard dx >= 0, dy >= 0 else { return [] }
+        let horizontal: ResizeEdges = x < right ? .left : .right
+        let vertical: ResizeEdges = y < top ? .bottom : .top
+        if max(dx, dy) <= Self.cornerSize { return [horizontal, vertical] }
+        if dx <= Self.edgeWidth { return horizontal }
+        if dy <= Self.edgeWidth { return vertical }
+        return []
     }
 
-    // MARK: 游標（未聚焦懸停即時切換）
-
-    /// 只在「邊緣→中央」過渡瞬間重置一次；中央移動不干預子視圖游標（防閃爍）
     private var wasOnEdge = false
 
-    override func mouseMoved(with event: NSEvent) {
-        let e = edges(at: convert(event.locationInWindow, from: nil))
-        if !e.isEmpty {
-            cursor(for: e).set()
-            wasOnEdge = true
-        } else {
-            if wasOnEdge {
-                wasOnEdge = false
-                NSCursor.arrow.set()
-            }
-            super.mouseMoved(with: event)
+    @discardableResult
+    private func updateResizeCursor(_ event: NSEvent) -> Bool {
+        let edges = resizing ? activeEdges : edges(at: convert(event.locationInWindow, from: nil))
+        guard !edges.isEmpty else {
+            if wasOnEdge { NSCursor.arrow.set() }
+            wasOnEdge = false
+            return false
         }
+        cursor(for: edges).set()
+        wasOnEdge = true
+        return true
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        if !updateResizeCursor(event) { super.mouseMoved(with: event) }
     }
 
     override func cursorUpdate(with event: NSEvent) {
-        let e = edges(at: convert(event.locationInWindow, from: nil))
-        if !e.isEmpty {
-            cursor(for: e).set()
-        } else {
-            super.cursorUpdate(with: event)   // 中央區交給子視圖（I-Beam / 箭頭等）
-        }
+        if !updateResizeCursor(event) { super.cursorUpdate(with: event) }
     }
 
     private func cursor(for e: ResizeEdges) -> NSCursor {
@@ -416,10 +413,12 @@ final class EdgeResizeContainerView: NSView {
             return
         }
         activeEdges = e
-        startMouseLocation = NSEvent.mouseLocation   // 螢幕全域座標
+        // Use the event timestamp's position, including a fast first drag.
+        startMouseLocation = panel.convertPoint(toScreen: event.locationInWindow)
         startFrame = panel.frame
         resizing = true
         panel.makeKey()
+        updateResizeCursor(event)
         // 完整攔截：不進標題列拖曳、不進子視圖
     }
 
@@ -428,7 +427,7 @@ final class EdgeResizeContainerView: NSView {
             super.mouseDragged(with: event)
             return
         }
-        let current = NSEvent.mouseLocation
+        let current = panel.convertPoint(toScreen: event.locationInWindow)
         let dx = current.x - startMouseLocation.x
         let dy = current.y - startMouseLocation.y
 
@@ -459,6 +458,7 @@ final class EdgeResizeContainerView: NSView {
         }
         resizing = false
         activeEdges = []
+        updateResizeCursor(event)
         panel.onEdgeResizeEnded?()   // 立即持久化 QuickNote.panelFrame
     }
 }

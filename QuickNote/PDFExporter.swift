@@ -34,6 +34,7 @@ final class PDFExporter: NSObject, WKNavigationDelegate, WKScriptMessageHandler 
     private static var activeExporters: Set<PDFExporter> = []
     private static let bridgeName = "pdfBridge"
     private static let pageWidth: CGFloat = 680
+    private static let a4 = NSSize(width: 595.28, height: 841.89)
 
     private var hostWindow: NSWindow?
     private var webView: WKWebView?
@@ -45,6 +46,25 @@ final class PDFExporter: NSObject, WKNavigationDelegate, WKScriptMessageHandler 
     static func export(markdown: String,
                        to destinationURL: URL,
                        completion: @escaping (Result<URL, Error>) -> Void) {
+        // An empty WebKit document may paginate to zero pages. Emit exactly one
+        // empty A4 page without loading the renderer or inserting placeholder text.
+        if markdown.rangeOfCharacter(from: .whitespacesAndNewlines.inverted) == nil {
+            let data = NSMutableData()
+            var box = CGRect(origin: .zero, size: a4)
+            guard let sink = CGDataConsumer(data: data),
+                  let context = CGContext(consumer: sink, mediaBox: &box, nil) else {
+                completion(.failure(ExportError.renderFailed("PDF context unavailable")))
+                return
+            }
+            context.beginPDFPage(nil)
+            context.endPDFPage()
+            context.closePDF()
+            completion(Result {
+                try (data as Data).write(to: destinationURL, options: .withoutOverwriting)
+                return destinationURL
+            })
+            return
+        }
         let exporter = PDFExporter()
         activeExporters.insert(exporter)
         exporter.start(markdown: markdown, to: destinationURL, completion: completion)
@@ -120,7 +140,7 @@ final class PDFExporter: NSObject, WKNavigationDelegate, WKScriptMessageHandler 
 
         // 配置標準 A4 紙張 (595.28 x 841.89 pt)，邊距交由 CSS @page 精確控制
         let printInfo = NSPrintInfo()
-        printInfo.paperSize = NSSize(width: 595.28, height: 841.89)
+        printInfo.paperSize = Self.a4
         printInfo.topMargin = 36
         printInfo.bottomMargin = 36
         printInfo.leftMargin = 36

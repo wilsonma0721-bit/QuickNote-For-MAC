@@ -6,6 +6,13 @@ for directory in [FileManager.SearchPathDirectory.applicationSupportDirectory, .
     let folder = FileManager.default.urls(for: directory, in: .userDomainMask)[0]
     precondition(folder.path.hasPrefix(home + "/"))
 }
+func screenshot(_ view: NSView, _ name: String) {
+    guard let path = ProcessInfo.processInfo.environment["QUICKNOTE_TEST_SNAPSHOTS"] else { return }
+    view.layoutSubtreeIfNeeded()
+    guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+    view.cacheDisplay(in: view.bounds, to: rep)
+    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path).appendingPathComponent(name + ".png"))
+}
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 app.finishLaunching()
@@ -22,7 +29,7 @@ func spin(_ until: ()->Bool) {
 }
 if CommandLine.arguments.count > 1 {
     let zip = URL(fileURLWithPath: CommandLine.arguments[1])
-    let expected = "1.4.0"
+    let expected = ProcessInfo.processInfo.environment["QUICKNOTE_TEST_VERSION"]!
     for v in [expected, "0.0.0"] {
         let result = try? AppUpdater.extractAndValidate(zip: zip, work: root.appendingPathComponent(UUID().uuidString), version: v, bundleID: "local.quicknote.QuickNote")
         check((result != nil) == (v == expected),"package "+v)
@@ -86,6 +93,10 @@ board.writeObjects([path as NSURL])
 view.testDrop(board, source: path)
 board.releaseGlobally()
 panel.makeKeyAndOrderFront(nil)
+view.testEmptyExports()
+view.testOpacity()
+view.testHistoryUI()
+panel.makeKeyAndOrderFront(nil)
 view.testTabs()
 let large = NoteStore(fileURL: root.appendingPathComponent("big.md"))
 large.text = String(repeating:"x 🙂 中文\n",count:100000)
@@ -144,6 +155,7 @@ for _ in 0..<1000 {
     precondition(shelf.addData(Data([1]), fileExtension: "txt", displayName: "batch") != nil)
 }
 check(Set(shelf.items.map(\.fileName)).count == 1001, "1000 duplicate names")
+testCorners()
 AppDelegate().testService()
 if ProcessInfo.processInfo.environment["QUICKNOTE_TEST_HOTKEYS"] == "1" {
     for combo in [HotKeyCombo.collect, HotKeyCombo.ocr] {

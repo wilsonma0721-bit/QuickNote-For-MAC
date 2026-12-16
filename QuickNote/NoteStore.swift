@@ -91,6 +91,40 @@ final class NoteStore {
         }
     }
 
+    struct Version {
+        let url: URL
+        let date: Date
+        let size: Int64
+        let title: String
+
+        init(url: URL) {
+            self.url = url
+            let info = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            size = Int64(info?.fileSize ?? 0)
+            if let timestamp = Double(url.lastPathComponent.split(separator: "-").first ?? "") {
+                date = Date(timeIntervalSince1970: timestamp)
+            } else {
+                date = info?.contentModificationDate ?? .distantPast
+            }
+            // A bounded title for the list. The reader opens the full file on demand.
+            if let handle = try? FileHandle(forReadingFrom: url) {
+                defer { try? handle.close() }
+                let data = (try? handle.read(upToCount: 512)) ?? Data()
+                let snippet = String(decoding: data, as: UTF8.self)
+                title = String(snippet.drop(while: { $0.isWhitespace }).prefix(80).prefix { !$0.isNewline })
+            } else {
+                title = ""
+            }
+        }
+    }
+
+    func history(_ completion: @escaping ([Version]) -> Void) {
+        ioQueue.async {
+            let entries = self.historyFiles.map(Version.init)
+            DispatchQueue.main.async { completion(entries) }
+        }
+    }
+
     func versions(_ completion: @escaping ([URL]) -> Void) {
         ioQueue.async {
             let files = self.historyFiles

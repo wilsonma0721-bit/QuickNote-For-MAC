@@ -40,7 +40,7 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
 
         contentView.delegate = self
 
-        // 八方向縮放容器包住內容視圖（邊 8pt / 角 14×14 熱區）
+        // 八方向縮放容器包住內容視圖
         let container = EdgeResizeContainerView(frame: NSRect(origin: .zero, size: frame.size))
         // 純 Auto Layout 掛載（不再混用 autoresizingMask）：setFrame 後四邊約束
         // 跟隨容器，無任何約束把寬度拉回原值
@@ -101,6 +101,7 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
     }
 
     private func hidePanel() {
+        contentView.dismissHistory()
         contentView.endTransientShelf()
         // 先關 Quick Look 預覽（不還原焦點，避免隱藏前一瞬反向拉起主窗），再隱藏
         QuickLookController.shared.closePreviewIfOpen(restoreFocus: false)

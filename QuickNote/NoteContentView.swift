@@ -25,7 +25,7 @@ final class NoteContentView: NSView {
     private var textView = NoteEditor()
     private var editors: [String: NoteEditor] = [:]
     private let scrollView = NoteScrollView()
-    private let tabs = NSSegmentedControl()
+    private let tabs = NoteTabs()
     private var tabIDs: [String] = []
     private var editorTop: NSLayoutConstraint!
     private var notesButton: NSButton!
@@ -33,7 +33,8 @@ final class NoteContentView: NSView {
     var onCollect: (() -> Void)?
     private var saveWorkItem: DispatchWorkItem?
 
-    private let effectView = NSVisualEffectView()
+    private let effectView = PanelBackdrop()
+    private static let stableKey = "QuickNote.stableTransparency"
     private let shelfView = FileShelfView()
     private let shelfHeader = NSTextField(labelWithString: "File Shelf")
     private var shelfHeightConstraint: NSLayoutConstraint!
@@ -43,6 +44,7 @@ final class NoteContentView: NSView {
     private static let expandedHeightKey = "QuickNote.expandedShelfHeight"
     private var alphaSlider: AlphaSlider!
     private var titleLabel: PassthroughLabel!
+    private var historyDialog: HistoryDialog?
     private var titleResetWork: DispatchWorkItem?
     private var isExportingPDF = false
     private var flashMessage: FlashMessage?
@@ -93,6 +95,7 @@ final class NoteContentView: NSView {
             let clamped = min(max(newValue, 0.2), 1.0)
             UserDefaults.standard.set(Double(clamped), forKey: Self.alphaKey)
             effectView.alphaValue = clamped
+            tabs.backgroundOpacity = clamped
         }
     }
 
@@ -130,9 +133,8 @@ final class NoteContentView: NSView {
     // MARK: - UI 建構
 
     private func setupVisualEffect() {
-        effectView.material = .hudWindow
-        effectView.blendingMode = .behindWindow
-        effectView.state = .active
+        effectView.stable = UserDefaults.standard.bool(forKey: Self.stableKey)
+        tabs.backgroundOpacity = glassAlpha
         effectView.alphaValue = glassAlpha
         effectView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(effectView)
@@ -211,7 +213,7 @@ final class NoteContentView: NSView {
             title.leadingAnchor.constraint(equalTo: titleDragView.leadingAnchor, constant: 12),
             title.centerYAnchor.constraint(equalTo: titleDragView.centerYAnchor),
 
-            clearButton.trailingAnchor.constraint(equalTo: titleDragView.trailingAnchor, constant: -12),
+            clearButton.trailingAnchor.constraint(equalTo: titleDragView.trailingAnchor, constant: -EdgeResizeContainerView.controlInset),
             clearButton.centerYAnchor.constraint(equalTo: titleDragView.centerYAnchor),
             copyButton.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -8),
             copyButton.centerYAnchor.constraint(equalTo: titleDragView.centerYAnchor),
@@ -599,10 +601,11 @@ final class NoteContentView: NSView {
     }
 
     /// 共用匯出路徑產生器：首個非空行清洗為合法檔名，「下載」資料夾自動防重名遞增（-2、-3…）
-    private func makeExportURL(forText text: String, fileExtension ext: String) -> URL? {
-        guard let range = text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted) else { return nil }
-        let firstLine = text[range.lowerBound...].prefix { !$0.isNewline }
-        let title = ExportName.title(String(firstLine))
+    private func makeExportURL(forText text: String, fileExtension ext: String) -> URL {
+        let firstLine = text.rangeOfCharacter(from: .whitespacesAndNewlines.inverted).map { range in
+            String(text[range.lowerBound...].prefix { !$0.isNewline })
+        }
+        let title = ExportName.title(firstLine ?? "")
 
         let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
@@ -619,7 +622,7 @@ final class NoteContentView: NSView {
     /// 匯出目前筆記為 .md 到「下載」資料夾；不彈視窗，圖示短暫變勾勾表示成功
     @objc func exportMarkdown() {
         let text = textView.string
-        guard let url = makeExportURL(forText: text, fileExtension: "md") else { return }
+        let url = makeExportURL(forText: text, fileExtension: "md")
         do {
             try text.write(to: url, atomically: true, encoding: .utf8)
             flashTitle(.exportedMD, color: .systemGreen)
@@ -632,7 +635,7 @@ final class NoteContentView: NSView {
     @objc func exportPDF() {
         guard !isExportingPDF else { return }
         let text = textView.string
-        guard let initialURL = makeExportURL(forText: text, fileExtension: "pdf") else { return }
+        let initialURL = makeExportURL(forText: text, fileExtension: "pdf")
 
         isExportingPDF = true
         flashTitle(.exportingPDF)
@@ -707,10 +710,9 @@ final class NoteContentView: NSView {
         addSubview(bar)
         NSLayoutConstraint.activate([
             // 查找條置於 40pt 標題列中央（24pt 高，上下各 8pt），
-            // 右緣退 14pt、上緣退 8pt，完全避開 EdgeResizeContainerView 頂邊 8pt
-            // 與右上角 14×14pt 縮放攔截熱區，避免 ^ / v / × 首擊被縮放容器截走。
+            // 與工具列一樣，讓出右上角縮放熱區。
             bar.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -EdgeResizeContainerView.controlInset),
             bar.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 60),
             bar.heightAnchor.constraint(equalToConstant: 24),
             bar.widthAnchor.constraint(lessThanOrEqualToConstant: 260),
@@ -948,11 +950,10 @@ private extension NSLayoutConstraint {
 // MARK: - Tabs and per-note actions
 extension NoteContentView {
     private func setupTabs() {
-        tabs.segmentStyle = .rounded
-        tabs.controlSize = .small
-        tabs.trackingMode = .selectOne
-        tabs.target = self
-        tabs.action = #selector(tabSelected)
+        tabs.onSelect = { [weak self] index in
+            guard let self, self.tabIDs.indices.contains(index) else { return }
+            self.selectTab(self.tabIDs[index])
+        }
         tabs.translatesAutoresizingMaskIntoConstraints = false
         tabs.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(tabs)
@@ -978,14 +979,7 @@ extension NoteContentView {
         // A moving window of three titles keeps the 280 pt panel usable even with many notes.
         let start = max(0, min(selected - 1, ids.count - 3))
         tabIDs = Array(ids.dropFirst(start).prefix(3))
-        if tabs.segmentCount != tabIDs.count { tabs.segmentCount = tabIDs.count }
-        for (i, id) in tabIDs.enumerated() {
-            let name = title(for: id)
-            let label = String(name.prefix(8)) + (name.count > 8 ? "…" : "")
-            if tabs.label(forSegment: i) != label { tabs.setLabel(label, forSegment: i) }
-            if tabs.toolTip(forSegment: i) != name { tabs.setToolTip(name, forSegment: i) }
-        }
-        tabs.selectedSegment = selected - start
+        tabs.display(tabIDs.map { title(for: $0) }, selected: selected - start)
     }
 
     private func switchTab(_ change: () -> Void) {
@@ -994,6 +988,7 @@ extension NoteContentView {
         let old = library.active
         change()
         guard old != library.active else { return }
+        dismissHistory()
         exitLatexRenderIfNeeded()
         if findBar?.isHidden == false { closeFind() }
         textView.breakUndoCoalescing()
@@ -1028,8 +1023,9 @@ extension NoteContentView {
         selectTab(ids[(index + delta + ids.count) % ids.count])
     }
 
-    @objc private func tabSelected() {
-        if tabIDs.indices.contains(tabs.selectedSegment) { selectTab(tabIDs[tabs.selectedSegment]) }
+    @objc private func toggleStableTransparency() {
+        effectView.stable.toggle()
+        UserDefaults.standard.set(effectView.stable, forKey: Self.stableKey)
     }
 
     @objc private func chooseNote(_ sender: NSMenuItem) {
@@ -1057,6 +1053,8 @@ extension NoteContentView {
         item(L10n.noteHistory + "…", #selector(showHistory), in: menu)
         item(L10n.collectText + "    " + HotKeyCombo.collect.displayString, #selector(collect), in: menu)
         item(L10n.captureText + "    " + HotKeyCombo.ocr.displayString, #selector(capture), in: menu)
+        let background = item(L10n.stableTransparency, #selector(toggleStableTransparency), in: menu)
+        background.state = effectView.stable ? .on : .off
         if library.open.count > 1 {
             menu.addItem(.separator())
             for id in library.open {
@@ -1071,15 +1069,24 @@ extension NoteContentView {
     @objc private func collect() { onCollect?() }
     @objc private func capture() { onCapture?() }
 
+    func dismissHistory() { historyDialog?.close() }
+
     @objc private func showHistory() {
+        if let historyDialog { historyDialog.show(); return }
         flushSave()
         let store = library.current
-        store.versions { [weak self] files in
-            guard let self, self.library.current === store else { return }
-            HistoryDialog(files).show(store: store) { [weak self] value in
+        store.history { [weak self] entries in
+            guard let self, self.window?.isVisible == true, self.library.current === store,
+                  self.historyDialog == nil else { return }
+            guard !entries.isEmpty else { HistoryDialog.message(L10n.noHistory); return }
+            let dialog = HistoryDialog(entries: entries, store: store)
+            self.historyDialog = dialog
+            dialog.onClose = { [weak self] in self?.historyDialog = nil }
+            dialog.onRestore = { [weak self] value in
                 guard let self, self.library.current === store else { NSSound.beep(); return }
                 self.restore(value)
             }
+            dialog.show()
         }
     }
 
