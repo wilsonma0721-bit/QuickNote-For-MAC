@@ -64,4 +64,13 @@ board.setData(bitmap.tiffRepresentation!, forType: .tiff)
 precondition(restored.addFromPasteboard(board))
 let image = restored.url(for: restored.items.last!)
 precondition(image.pathExtension == "png" && NSImage(contentsOf: image) != nil)
+
+for name in [String(repeating: "a", count: 251),
+             String(repeating: "👩‍👩‍👧‍👦", count: 40),
+             String(repeating: "字", count: 500)] {
+    for suffix in [".txt", "-2.txt"] {
+        let item = restored.addData(Data([1]), fileExtension: "txt", displayName: name)!
+        precondition(item.fileName.utf8.count <= 255 && item.fileName.hasSuffix(suffix))
+    }
+}
 print("Regression tests passed")

@@ -510,10 +510,10 @@ final class NoteContentView: NSView {
         let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        var url = dir.appendingPathComponent(title).appendingPathExtension(ext)
+        var url = dir.appendingPathComponent(FileNameLimit.fit(title, ext: ext))
         var i = 2
         while FileManager.default.fileExists(atPath: url.path) {
-            url = dir.appendingPathComponent("\(title)-\(i)").appendingPathExtension(ext)
+            url = dir.appendingPathComponent(FileNameLimit.fit(title, suffix: "-\(i)", ext: ext))
             i += 1
         }
         return url

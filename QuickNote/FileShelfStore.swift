@@ -127,9 +127,9 @@ final class FileShelfStore {
                                        excludingPath: String? = nil) -> String {
         let cleaned = Self.sanitizeFileName(desiredRawName)
         let ns = cleaned as NSString
-        let ext = ns.pathExtension
+        let ext = ns.pathExtension.utf8.count <= 128 ? ns.pathExtension : ""
         let rawStem = ns.deletingPathExtension
-        let stem = rawStem.isEmpty ? cleaned : rawStem
+        let stem = ext.isEmpty || rawStem.isEmpty ? cleaned : rawStem
 
         pendingLock.lock()
         defer { pendingLock.unlock() }
@@ -139,6 +139,7 @@ final class FileShelfStore {
             let lower = candidate.lowercased()
             if reservedNames.contains(lower) { return true }
             if knownNames.contains(lower) {
+                guard let excluded else { return true }
                 let path = directory.appendingPathComponent(candidate).standardizedFileURL.path.lowercased()
                 if path != excluded { return true }
             }
@@ -149,10 +150,10 @@ final class FileShelfStore {
             return false
         }
 
-        var candidate = cleaned
+        var candidate = FileNameLimit.fit(stem, ext: ext)
         var counter = 2
         while isTaken(candidate) {
-            candidate = ext.isEmpty ? "\(stem)-\(counter)" : "\(stem)-\(counter).\(ext)"
+            candidate = FileNameLimit.fit(stem, suffix: "-\(counter)", ext: ext)
             counter += 1
         }
         reservedNames.insert(candidate.lowercased())
