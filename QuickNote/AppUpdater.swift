@@ -5,7 +5,7 @@
 //  GitHub Releases 版本管理與自動更新（零第三方依賴，僅 Foundation / AppKit）：
 //  ・GET /repos/<OWNER>/<REPO>/releases/latest → tag_name（去 v 前綴）、body、
 //    assets 中 .zip 的 browser_download_url
-//  ・SemVer 比對 CFBundleShortVersionString；啟動靜默檢查（每天最多自動彈窗一次、
+//  ・SemVer 比對 CFBundleShortVersionString；啟動、喚醒與定期檢查（同一版本每天最多自動彈窗一次、
 //    支持跳過此版本）；checkForUpdates(manual:) 供選單「檢查更新…」手動觸發
 //  ・替換前檢查只讀目錄 / App Translocation → 提示移至「應用程式」＋打開發布頁降級
 //  ・URLSession 非模態下載進度視窗（大小 / 速度 / 停滯 watchdog）→ 背景 ditto 解壓
@@ -14,6 +14,7 @@
 //
 
 import AppKit
+import CryptoKit
 
 final class AppUpdater: NSObject {
 
@@ -43,7 +44,8 @@ final class AppUpdater: NSObject {
         let version: String
         let notes: String
         let zipURL: URL
-        var zipSize: Int64? = nil // GitHub asset size: Content-Length 缺失時的可靠兜底
+        var zipSize: Int64? = nil
+        var zipHash: String? = nil
     }
 
     /// 純數據狀態，與視窗分離，方便隔離測試未知大小、速度及停滯情況。
@@ -106,113 +108,129 @@ final class AppUpdater: NSObject {
         return false
     }
 
-    // MARK: - 對外入口
+    // MARK: - Availability
 
-    /// 啟動靜默檢查：未配置倉庫則跳過；每天最多自動彈窗一次；跳過的版本不再打擾
+    private var checkTimer: Timer?
+    private var wakeObserver: NSObjectProtocol?
+    private var wantsManualResult = false
+    private var presenting = false
+    private var lastCheck: Date?
+    static let checkInterval: TimeInterval = 120
+
     func checkAtLaunch() {
-        guard Config.isConfigured else { return }
+        guard Config.isConfigured, checkTimer == nil else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: Self.checkInterval, repeats: true) { [weak self] _ in
+            self?.checkForUpdates(manual: false)
+        }
+        timer.tolerance = 10
+        checkTimer = timer
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.scheduleCheck() }
+        scheduleCheck()
+    }
+
+    private func scheduleCheck() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             self?.checkForUpdates(manual: false)
         }
     }
 
-    /// manual = true：選單「檢查更新…」；已是最新 / 出錯都彈窗告知
-    func checkForUpdates(manual: Bool) {
-        guard !isChecking, pendingRelease == nil else { return }
-        guard Config.isConfigured, let api = Config.apiURL else {
-            if manual {
-                showAlert(title: L10n.updaterNotConfiguredTitle,
-                          message: L10n.updaterNotConfiguredMessage,
-                          style: .informational)
-            }
-            return
-        }
-        isChecking = true
+    deinit {
+        checkTimer?.invalidate()
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+    }
 
-        var req = URLRequest(url: api, timeoutInterval: 15)
-        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("QuickNote/\(Self.currentVersion)", forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.isChecking = false
-                if let error {
-                    if manual {
-                        self.showAlert(title: L10n.updaterCheckFailedTitle,
-                                       message: error.localizedDescription, style: .warning)
-                    }
-                    return
-                }
-                if let http = response as? HTTPURLResponse,
-                   !(200..<300).contains(http.statusCode) {
-                    if manual {
-                        self.showAlert(title: L10n.updaterCheckFailedTitle,
-                                       message: L10n.updaterHTTPError(http.statusCode), style: .warning)
-                    }
-                    return
-                }
-                guard let data,
-                      let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                      let tag = json["tag_name"] as? String else {
-                    if manual {
-                        self.showAlert(title: L10n.updaterCheckFailedTitle,
-                                       message: L10n.updaterParseFailedMessage,
-                                       style: .warning)
-                    }
-                    return
-                }
-                let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
-                let notes = (json["body"] as? String) ?? ""
-                let assets = (json["assets"] as? [[String: Any]]) ?? []
-                let zipAsset = assets.first { asset in
-                    guard let name = asset["name"] as? String,
-                          name.lowercased().hasSuffix(".zip"),
-                          let address = asset["browser_download_url"] as? String,
-                          let url = URL(string: address) else { return false }
-                    return url.scheme == "https"
-                }
-                let zipURL = (zipAsset?["browser_download_url"] as? String).flatMap(URL.init(string:))
-                let zipSize = (zipAsset?["size"] as? NSNumber)?.int64Value
+    // Both the small release asset and the GitHub API use the same fields.
+    static func parseRelease(_ data: Data) -> ReleaseInfo? {
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String:Any],
+              json["draft"] as? Bool != true, json["prerelease"] as? Bool != true,
+              let tag = json["tag_name"] as? String,
+              tag.range(of: #"^v[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil,
+              let assets = json["assets"] as? [[String:Any]] else { return nil }
+        let name = "QuickNote-\(tag).zip"
+        let path = "https://github.com/\(Config.owner)/\(Config.repo)/releases/download/\(tag)/\(name)"
+        guard let asset = assets.first(where: { $0["name"] as? String == name }),
+              asset["browser_download_url"] as? String == path, let url = URL(string: path),
+              let size = (asset["size"] as? NSNumber)?.int64Value, size > 0,
+              let digest = asset["digest"] as? String,
+              digest.range(of: #"^sha256:[a-f0-9]{64}$"#, options: .regularExpression) != nil else { return nil }
+        return ReleaseInfo(version: String(tag.dropFirst()), notes: json["body"] as? String ?? "",
+                           zipURL: url, zipSize: size, zipHash: String(digest.dropFirst(7)))
+    }
 
-                guard Self.isNewer(version, than: Self.currentVersion) else {
-                    if manual {
-                        self.showAlert(title: L10n.updaterAlreadyLatestTitle,
-                                       message: L10n.updaterAlreadyLatestMessage(current: Self.currentVersion,
-                                                                                remote: version),
-                                       style: .informational)
-                    }
-                    return
-                }
-                // 靜默模式：跳過版本 / 每日一次限制
-                if !manual {
-                    let skipped = UserDefaults.standard.string(forKey: DefaultsKey.skippedVersion)
-                    if skipped == version { return }
-                    let today = Self.dayStamp()
-                    let last = UserDefaults.standard.string(forKey: DefaultsKey.lastAutoPromptDay)
-                    if last == today { return }
-                    UserDefaults.standard.set(today, forKey: DefaultsKey.lastAutoPromptDay)
-                }
-                guard let zipURL else {
-                    if manual {
-                        self.showAlert(title: L10n.updaterNoZipTitle(version),
-                                       message: L10n.updaterNoZipMessage,
-                                       style: .informational,
-                                       extraButton: L10n.updaterOpenReleasePage,
-                                       onExtra: { self.openReleasesPage() })
-                    }
-                    return
-                }
-                self.promptUpdate(ReleaseInfo(version: version, notes: notes, zipURL: zipURL,
-                                              zipSize: zipSize),
-                                  manual: manual)
+    static func fetch(_ urls: ArraySlice<URL>, session: URLSession = .shared,
+                      completion: @escaping (Result<ReleaseInfo, Error>) -> Void) {
+        guard let url = urls.first else { completion(.failure(URLError(.badURL))); return }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        request.setValue("QuickNote/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        session.dataTask(with: request) { data, response, error in
+            let status = (response as? HTTPURLResponse)?.statusCode
+            if status == 200, let data, let release = parseRelease(data) {
+                completion(.success(release))
+            } else if urls.count > 1 {
+                fetch(urls.dropFirst(), session: session, completion: completion)
+            } else {
+                completion(.failure(error ?? URLError(status == 200 ? .cannotParseResponse : .badServerResponse)))
             }
         }.resume()
     }
 
-    private static func dayStamp() -> String {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: Date())
+    func checkForUpdates(manual: Bool) {
+        guard !presenting, pendingRelease == nil else { return }
+        if isChecking {
+            wantsManualResult = wantsManualResult || manual
+            return
+        }
+        if !manual, let lastCheck, abs(lastCheck.timeIntervalSinceNow) < 20 { return }
+        guard let api = Config.apiURL,
+              let manifest = Config.releasesPageURL?.appendingPathComponent("download/latest.json") else { return }
+        isChecking = true
+        lastCheck = Date()
+        wantsManualResult = manual
+        let sources = manual ? [api, manifest] : [manifest, api]
+        Self.fetch(sources[...]) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isChecking = false
+                let notify = self.wantsManualResult
+                self.wantsManualResult = false
+                self.presenting = true
+                defer { self.presenting = false }
+                switch result {
+                case .failure(let error):
+                    if notify {
+                        self.showAlert(title: L10n.updaterCheckFailedTitle, message: error.localizedDescription,
+                                       style: .warning, extraButton: L10n.updaterOpenReleasePage,
+                                       onExtra: { self.openReleasesPage() })
+                    }
+                case .success(let release):
+                    guard Self.isNewer(release.version, than: Self.currentVersion) else {
+                        if notify {
+                            self.showAlert(title: L10n.updaterAlreadyLatestTitle,
+                                           message: L10n.updaterAlreadyLatestMessage(current: Self.currentVersion,
+                                                                                   remote: release.version),
+                                           style: .informational)
+                        }
+                        return
+                    }
+                    if !notify {
+                        guard NSApp.modalWindow == nil, !TextCapture.busy,
+                              Self.shouldPrompt(release.version, defaults: .standard, now: Date()) else { return }
+                    }
+                    self.promptUpdate(release, manual: notify)
+                }
+            }
+        }
+    }
+
+    static func shouldPrompt(_ version: String, defaults: UserDefaults, now: Date) -> Bool {
+        guard defaults.string(forKey: DefaultsKey.skippedVersion) != version else { return false }
+        let stamp = version + "/" + String(Int(Calendar.current.startOfDay(for: now).timeIntervalSince1970))
+        guard defaults.string(forKey: DefaultsKey.lastAutoPromptDay) != stamp else { return false }
+        defaults.set(stamp, forKey: DefaultsKey.lastAutoPromptDay)
+        return true
     }
 
     private func openReleasesPage() {
@@ -429,11 +447,13 @@ final class AppUpdater: NSObject {
         // 解壓 / 驗證 / 替換放到工作佇列，AppKit 動畫及事件仍正常運作。
         DispatchQueue.global(qos: .userInitiated).async {
             let result: Result<URL, Error> = Result {
+                guard let hash = release.zipHash, try Self.matchesDigest(zip, hash) else {
+                    throw NSError(domain: "QuickNote.Updater", code: 2,
+                                  userInfo: [NSLocalizedDescriptionKey: L10n.updaterValidationFailed])
+                }
                 let newApp = try Self.extractAndValidate(zip: zip, work: work,
                                                         version: release.version, bundleID: identifier)
-                return try FileManager.default.replaceItemAt(
-                    target, withItemAt: newApp, backupItemName: nil,
-                    options: [.usingNewMetadataOnly]) ?? target
+                return try Self.install(newApp, at: target)
             }
             try? FileManager.default.removeItem(at: work)
             DispatchQueue.main.async {
@@ -445,7 +465,7 @@ final class AppUpdater: NSObject {
                         let relaunch = Process()
                         relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
                         relaunch.arguments = ["-c",
-                            "i=0; while /bin/kill -0 \"$1\" 2>/dev/null; do i=$((i+1)); [ \"$i\" -ge 100 ] && exit 1; /bin/sleep 0.1; done; exec /usr/bin/open -n \"$2\"",
+                            "i=0; while /bin/kill -0 \"$1\" 2>/dev/null; do i=$((i+1)); [ \"$i\" -ge 1200 ] && exit 1; /bin/sleep 0.1; done; exec /usr/bin/open -n \"$2\"",
                             "quicknote-relaunch", String(ProcessInfo.processInfo.processIdentifier), finalURL.path]
                         try relaunch.run()
                         NSApp.terminate(nil)
@@ -457,6 +477,38 @@ final class AppUpdater: NSObject {
                 }
             }
         }
+    }
+
+    static func matchesDigest(_ zip: URL, _ digest: String) throws -> Bool {
+        let file = try FileHandle(forReadingFrom: zip)
+        defer { try? file.close() }
+        var sha = SHA256()
+        while let chunk = try file.read(upToCount: 256 * 1024), !chunk.isEmpty { sha.update(data: chunk) }
+        return sha.finalize().map { String(format: "%02x", $0) }.joined() == digest
+    }
+
+    static func install(_ app: URL, at target: URL) throws -> URL {
+        let fm = FileManager.default
+        // Stage beside the installation, including when the system temp folder
+        // is on a different volume. Swap the complete bundles in one operation.
+        let folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                appropriateFor: target, create: true)
+        defer { try? fm.removeItem(at: folder) }
+        let staged = folder.appendingPathComponent(target.lastPathComponent)
+        try fm.copyItem(at: app, to: staged)
+        let verify = Process()
+        verify.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        verify.arguments = ["--verify", "--strict", staged.path]
+        try verify.run()
+        verify.waitUntilExit()
+        guard verify.terminationStatus == 0 else {
+            throw NSError(domain: "QuickNote.Updater", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: L10n.updaterValidationFailed])
+        }
+        guard renamex_np(staged.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        return target
     }
 
     /// 只解壓到私有 work 目錄並驗證，隔離測試不會替換真正的應用程式。

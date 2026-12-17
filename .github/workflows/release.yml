@@ -10,60 +10,50 @@ permissions:
 
 jobs:
   build-and-release:
-    runs-on: [self-hosted, macOS, ARM64]
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    runs-on: macos-15
+    timeout-minutes: 12
     steps:
-      - name: Download source via GitHub API
-        run: gh api repos/${{ github.repository }}/tarball/${{ github.ref_name }} | tar -xz --strip-components=1
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Locate sources
-        id: src
+      - name: Build and verify Apple Silicon package
+        shell: bash
         run: |
-          if [ -f "main.swift" ]; then
-            echo "dir=." >> "$GITHUB_OUTPUT"
-          elif [ -f "QuickNote/main.swift" ]; then
-            echo "dir=QuickNote" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::找不到 main.swift"
-            exit 1
-          fi
-
-      - name: Sync version from tag
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          DIR="${{ steps.src.outputs.dir }}"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "$DIR/Info.plist"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" "$DIR/Info.plist"
-          echo "Version synced to ${VERSION}"
-
-      - name: Build app bundle (arm64)
-        run: |
-          DIR="${{ steps.src.outputs.dir }}"
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           APP="QuickNote.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-          cp "$DIR/Info.plist" "$APP/Contents/Info.plist"
-          if [ -f "$DIR/AppIcon.icns" ]; then
-            cp "$DIR/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
-          fi
-          xcrun swiftc -O \
-            -target arm64-apple-macos13.0 \
-            -framework AppKit -framework Carbon \
-            -framework QuickLookThumbnailing -framework Quartz -framework WebKit \
-            -o "$APP/Contents/MacOS/QuickNote" \
-            "$DIR"/*.swift
+          cp QuickNote/Info.plist "$APP/Contents/"
+          cp QuickNote/AppIcon.icns "$APP/Contents/Resources/"
+          plutil -replace CFBundleShortVersionString -string "${GITHUB_REF_NAME#v}" "$APP/Contents/Info.plist"
+          xcrun swiftc -O -target arm64-apple-macos13.0 \
+            -framework AppKit -framework Carbon -framework QuickLookThumbnailing \
+            -framework Quartz -framework WebKit \
+            -o "$APP/Contents/MacOS/QuickNote" QuickNote/*.swift
           codesign --force --sign - "$APP"
+          codesign --verify --strict "$APP"
+          ditto -c -k --keepParent "$APP" "QuickNote-$GITHUB_REF_NAME.zip"
+          swiftc -O QuickNote/{NoteStore,FileShelfStore,L10n,ExportName,Workspaces}.swift Tests/main.swift -o "$RUNNER_TEMP/regression"
+          "$RUNNER_TEMP/regression"
 
-      - name: Package zip (top-level .app)
-        run: ditto -c -k --keepParent QuickNote.app "QuickNote-${{ github.ref_name }}.zip"
-
-      - name: Create or update GitHub Release
+      - name: Publish ZIP and matching update manifest together
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          ZIP="QuickNote-${TAG}.zip"
-          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ZIP" --repo "${{ github.repository }}" --clobber
-          else
-            gh release create "$TAG" "$ZIP" --repo "${{ github.repository }}" \
-              --title "QuickNote ${TAG}" --generate-notes
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "A release already exists. Leave published bytes unchanged."
+            exit 0
           fi
+          ZIP="QuickNote-$GITHUB_REF_NAME.zip"
+          NOTES="ReleaseNotes/$GITHUB_REF_NAME.md"
+          if [ ! -f "$NOTES" ]; then
+            NOTES="$RUNNER_TEMP/notes.md"
+            gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+              -f tag_name="$GITHUB_REF_NAME" --jq '.body' > "$NOTES"
+          fi
+          python3 Scripts/update_manifest.py "$ZIP" "$NOTES"
+          gh release create "$GITHUB_REF_NAME" "$ZIP" latest.json --verify-tag \
+            --title "QuickNote $GITHUB_REF_NAME" --notes-file "$NOTES"

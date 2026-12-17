@@ -29,7 +29,7 @@
 - **便签与工具**。点击顶部叠页图标新建、切换或关闭便签。单张时隐藏标签栏，多张时可在编辑区横滑。每张打开的便签都有自己的光标和撤销记录。关闭便签后，Markdown 文件仍保存在本机。暂存区由所有便签共用。
 - **历史版本**。从叠页菜单选择历史版本，按时间预览、恢复或清空。连续编辑约每 30 秒保留一份旧内容，清空、恢复前会额外保留非空原文。每张最多 30 份，目标上限 64 MiB，至少保留最近一次快照。历史存放在本机，清空正文不会清除历史。
 - **选字收集**。在其他应用中选中文字，按 `⌃⌥⌘C` 追加到当前便签，菜单栏打勾反馈。首次使用按 macOS 提示允许辅助功能。部分应用不提供选中文本，可尝试系统「服务 → Collect in QuickNote」。不模拟复制，也不轮询剪贴板。
-- **截图识字**。按 `⌃⌥⌘O` 框选区域，按 Esc 取消。首次使用需允许屏幕录制。通过 Apple Vision 在本机识别，临时截图处理后删除。结果追加到发起操作时的便签。两个全局快捷键均可点键盘图标更改。
+- **截图识字**。按 `⌃⌥⌘O` 框选区域，按 Esc 取消。请在框选前松开快捷键。macOS 可能要求允许屏幕录制，授权后请完全退出并重启应用。另一种方式是先按 ⌃⇧⌘4 框选，再按住 ⌥ 打开叠页菜单，选择「识别剪贴板图片」。通过 Apple Vision 在本机识别，临时截图处理后删除。结果追加到发起操作时的便签。两个全局快捷键均可点键盘图标更改。
 - **拖放**。拖进正文插入原始路径，多文件一行一个。拖到底部分隔线自动展开暂存区，放入时复制文件。临时展开时，取消拖入、从暂存区拖出、清空或隐藏面板可收起。手动展开的工作区保持展开，双击分隔线切换。
 
 ### 核心特性
@@ -40,7 +40,7 @@
 - **LaTeX 公式预览**（`⌘⇧L`）：面板内一键把 `$...$`、`$$...$$`、`\[...\]`、align/矩阵等渲染为数学排版，再按一次切回源码；源码与存档零改动；离线自动降级 Unicode 符号。
 - **临时文件暂存区**：拖入 / `⌘V` 粘贴收纳文件、图片、PDF；复制机制原文件不动；拖出同为复制；`Space` Quick Look 预览、`Delete` 移入废纸篓可救回；`⌘C`/`⌘V` 文件级复制粘贴。
 - **自由窗口**：标题栏跨多显示器拖拽、八方向边角缩放、可拖动分隔线调上下比例、毛玻璃透明度 20%–100% 独立调节（文字始终清晰）。
-- **自动更新**：菜单栏「检查更新…」直连 GitHub Releases；每日静默检查、可跳过版本；下载校验后原子替换自动重启。
+- **自动更新**：启动、唤醒和运行期间约每两分钟检查一次。每个新版本每天最多自动提醒一次，也可手动检查或跳过。旧版请先在菜单栏点击「检查更新…」。确认安装后，校验 ZIP 大小、SHA-256、版本、应用标识和签名完整性，原路径替换并重启。
 
 ### 常用快捷键
 
@@ -79,7 +79,7 @@ open QuickNote.app
 
 ### 自动发版
 
-推送 `v*` 标签（如 `git tag v1.3.0 && git push origin v1.3.0`）即触发 GitHub Actions：同步版本号 → 编译 → 打包 zip → 自动创建 Release 并生成更新日志。客户端「检查更新」即可收到。
+推送 vX.Y.Z 标签后，GitHub 托管的 macOS 构建机编译并测试，将版本化 ZIP 和 [latest.json](https://github.com/wilsonma0721-bit/QuickNote-For-MAC/releases/latest/download/latest.json) 一起发布。旧版及新版备用接口继续使用 GitHub Releases API。发布后不覆盖已有安装包。
 
 ### 数据存储
 
@@ -110,7 +110,7 @@ Open the stack menu for the new tools. The editor starts in single-column mode.
 
 Use the stack icon for notes and version history. The tab strip appears with two or more notes. Swipe horizontally in the editor or use Control-Tab. Closing a tab keeps its Markdown file on disk. The first note remains in `note.md` for compatibility with Classic. Other files live in `Notes/`. Local snapshots in `History/` and `Notes/History/` are limited to 30 per note, targeting 64 MiB and retaining the newest snapshot. Clear history separately from the text.
 
-Collect Selection uses Accessibility on demand. Apps that do not expose selected text may support **Services → Collect in QuickNote**. Capture Text uses the system region picker and local Vision OCR with Screen Recording permission. Esc cancels. Results go to the note active when capture started. Customize both global shortcuts in keyboard settings.
+Collect Selection uses Accessibility on demand. Apps that do not expose selected text may support **Services → Collect in QuickNote**. Capture Text uses the system region picker and local Vision OCR with Screen Recording permission. Release the hotkey before dragging. Restart after granting access if needed. Alternatively, copy a region with ⌃⇧⌘4, then hold Option in the stack menu to recognize the clipboard image. Esc cancels. Results go to the note active when capture started. Customize both global shortcuts in keyboard settings.
 
 Drop files on the text to insert paths, or over the bottom divider to expand the shared shelf and keep copies. A temporary shelf folds away when the drag is cancelled, files are dragged out, the shelf is emptied or the panel is hidden. Double-click the divider for manual control.
 
@@ -122,7 +122,7 @@ Drop files on the text to insert paths, or over the bottom divider to expand the
 - **LaTeX preview** (`⌘⇧L`): render `$...$`, `$$...$$`, `\[...\]`, align/matrices inline in the panel; press again to return to source. Source & saved file are never modified. Offline Unicode fallback included.
 - **File shelf**: drag in or paste (`⌘V`) files/images/PDFs; copy-in/copy-out keeps originals untouched; `Space` for Quick Look, `Delete` to Trash (recoverable); file-level `⌘C`/`⌘V`.
 - **Free-form window**: multi-display title-bar dragging, 8-direction edge/corner resize, draggable split divider, 20–100% background opacity (text stays crisp).
-- **Auto-update** via GitHub Releases: menu-bar "Check for Updates…", daily silent check, skip-version support, verified atomic self-replacement & relaunch.
+- **Auto-update** via GitHub Releases: checks on launch, wake and about every two minutes while running. Each version prompts at most once per day and can be skipped. Use “Check for Updates…” on older versions. Installation checks size, SHA-256, version, bundle ID and signature integrity before swapping in place and relaunching.
 
 ### Shortcuts
 
@@ -148,7 +148,7 @@ Drop files on the text to insert paths, or over the bottom divider to expand the
 
 ### Release Automation
 
-Push a `v*` tag → GitHub Actions syncs the version, builds, packages the zip, and publishes a Release with auto-generated notes. The in-app updater picks it up automatically.
+Push a vX.Y.Z tag to build and test on a GitHub-hosted Mac. Each release publishes a versioned ZIP and latest.json together. The existing GitHub Releases API remains available to older clients and as a fallback. Published builds are left unchanged.
 
 ### Data Locations
 

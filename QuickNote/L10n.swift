@@ -52,6 +52,12 @@ final class L10n {
         case captureText
         case captureMissing
         case ocrMissing
+        case ocrAccess
+        case ocrImage
+        case ocrEngine
+        case ocrSettings
+        case ocrClipboard
+        case ocrNoClipboard
         case saveError
         case stableTransparency
         case previewVersion
@@ -200,7 +206,13 @@ final class L10n {
             .collectText: "收集選取文字",
             .captureText: "截圖識字",
             .captureMissing: "無法讀取選取文字。請選取文字後重試，或使用「服務」選單。",
-            .ocrMissing: "未能辨識文字。請重新框選或檢查螢幕錄製權限。",
+            .ocrMissing: "未辨識到文字，請框選更清晰的文字區域。",
+            .ocrAccess: "未能取得截圖。若已允許螢幕錄製，請先完全退出並重開 QuickNote。也可按 ⌃⇧⌘4 框選複製圖片，再使用剪貼簿辨識。",
+            .ocrImage: "無法讀取截圖，請重新框選。",
+            .ocrEngine: "文字辨識失敗，請稍後再試。",
+            .ocrSettings: "開啟螢幕錄製設定",
+            .ocrClipboard: "辨識剪貼簿圖片",
+            .ocrNoClipboard: "剪貼簿裡沒有圖片。請先按 ⌃⇧⌘4 框選。",
             .saveError: "未能儲存便箋，請檢查可用空間與權限。",
             .stableTransparency: "穩定透明（關閉模糊）",
             .previewVersion: "空白鍵預覽",
@@ -304,7 +316,13 @@ final class L10n {
             .collectText: "收集选中文字",
             .captureText: "截图识字",
             .captureMissing: "无法读取选中文字。请选中文字后重试，或使用“服务”菜单。",
-            .ocrMissing: "未能识别文字。请重新框选或检查屏幕录制权限。",
+            .ocrMissing: "未识别到文字，请框选更清晰的文字区域。",
+            .ocrAccess: "未能取得截图。如果已允许屏幕录制，请先完全退出并重启 QuickNote。也可按 ⌃⇧⌘4 框选复制图片，再使用剪贴板识别。",
+            .ocrImage: "无法读取截图，请重新框选。",
+            .ocrEngine: "文字识别失败，请稍后重试。",
+            .ocrSettings: "打开屏幕录制设置",
+            .ocrClipboard: "识别剪贴板图片",
+            .ocrNoClipboard: "剪贴板里没有图片。请先按 ⌃⇧⌘4 框选。",
             .saveError: "无法保存便签，请检查可用空间和权限。",
             .stableTransparency: "稳定透明（关闭模糊）",
             .previewVersion: "空格预览",
@@ -408,7 +426,13 @@ final class L10n {
             .collectText: "Collect Selection",
             .captureText: "Capture Text (OCR)",
             .captureMissing: "Select text and try again, or use the Services menu.",
-            .ocrMissing: "No text recognized. Try a different area or check Screen Recording permission.",
+            .ocrMissing: "No text found. Select a clearer area of text.",
+            .ocrAccess: "Screen capture is unavailable. If Screen Recording is already enabled, quit and restart QuickNote. You can also copy a region with ⌃⇧⌘4 and recognize the clipboard image.",
+            .ocrImage: "Cannot read the screenshot. Select a region again.",
+            .ocrEngine: "Text recognition failed. Try again later.",
+            .ocrSettings: "Open Screen Recording Settings",
+            .ocrClipboard: "Recognize Clipboard Image",
+            .ocrNoClipboard: "No clipboard image. Copy a region first with ⌃⇧⌘4.",
             .saveError: "Could not save this note. Check storage and permissions.",
             .stableTransparency: "Stable Transparency (No Blur)",
             .previewVersion: "Space to preview",
@@ -512,7 +536,13 @@ final class L10n {
             .collectText: "選択した文字を収集",
             .captureText: "画面の文字を認識",
             .captureMissing: "文字を選択して再試行するか、サービスメニューをご利用ください。",
-            .ocrMissing: "範囲を選び直すか、画面収録の権限をご確認ください。",
+            .ocrMissing: "文字が見つかりません。鮮明な文字を選択してください。",
+            .ocrAccess: "画面を取得できません。画面収録を許可済みの場合は QuickNote を再起動してください。⌃⇧⌘4 で画像をコピーして認識することもできます。",
+            .ocrImage: "画像を読み込めません。選択し直してください。",
+            .ocrEngine: "文字認識に失敗しました。",
+            .ocrSettings: "画面収録設定を開く",
+            .ocrClipboard: "クリップボード画像を認識",
+            .ocrNoClipboard: "画像がありません。先に ⌃⇧⌘4 でコピーしてください。",
             .saveError: "保存できません。空き容量と権限をご確認ください。",
             .stableTransparency: "透明表示を安定化（ぼかしなし）",
             .previewVersion: "スペースでプレビュー",
@@ -658,7 +688,13 @@ final class L10n {
             .collectText: "선택한 텍스트 수집",
             .captureText: "화면 글자 인식",
             .captureMissing: "텍스트를 선택하고 재시도하거나 서비스 메뉴를 사용하세요.",
-            .ocrMissing: "영역을 다시 선택하거나 화면 기록 권한을 확인하세요.",
+            .ocrMissing: "읽을 수 있는 텍스트가 없습니다. 선명한 영역을 선택하세요.",
+            .ocrAccess: "화면을 캡처할 수 없습니다. 이미 허용했다면 QuickNote를 재시작하세요. ⌃⇧⌘4로 복사한 이미지도 인식할 수 있습니다.",
+            .ocrImage: "화면 캡처를 읽지 못했습니다. 다시 선택하세요.",
+            .ocrEngine: "텍스트 인식에 실패했습니다.",
+            .ocrSettings: "화면 기록 설정 열기",
+            .ocrClipboard: "클립보드 이미지 인식",
+            .ocrNoClipboard: "이미지가 없습니다. 먼저 ⌃⇧⌘4로 복사하세요.",
             .saveError: "저장할 수 없습니다. 공간과 권한을 확인하세요.",
             .stableTransparency: "투명도 안정화 (흐림 끄기)",
             .previewVersion: "스페이스로 미리보기",
@@ -930,6 +966,12 @@ final class L10n {
     static var captureText: String { string(.captureText) }
     static var captureMissing: String { string(.captureMissing) }
     static var ocrMissing: String { string(.ocrMissing) }
+    static var ocrAccess: String { string(.ocrAccess) }
+    static var ocrImage: String { string(.ocrImage) }
+    static var ocrEngine: String { string(.ocrEngine) }
+    static var ocrSettings: String { string(.ocrSettings) }
+    static var ocrClipboard: String { string(.ocrClipboard) }
+    static var ocrNoClipboard: String { string(.ocrNoClipboard) }
     static var saveError: String { string(.saveError) }
     static var stableTransparency: String { string(.stableTransparency) }
     static var previewVersion: String { string(.previewVersion) }

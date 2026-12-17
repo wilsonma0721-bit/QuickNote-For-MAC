@@ -525,7 +525,6 @@ extension AppDelegate {
     @objc private func captureRegion() {
         let id = panelController.contentView.library.active
         TextCapture.region { [weak self] text in
-            guard !text.isEmpty else { HistoryDialog.message(L10n.ocrMissing); return }
             self?.append(text, to: id)
         }
     }

@@ -30,6 +30,7 @@ func spin(_ until: ()->Bool) {
 if CommandLine.arguments.count > 1 {
     let zip = URL(fileURLWithPath: CommandLine.arguments[1])
     let expected = ProcessInfo.processInfo.environment["QUICKNOTE_TEST_VERSION"]!
+    try checkUpdater(zip: zip, version: expected)
     for v in [expected, "0.0.0"] {
         let result = try? AppUpdater.extractAndValidate(zip: zip, work: root.appendingPathComponent(UUID().uuidString), version: v, bundleID: "local.quicknote.QuickNote")
         check((result != nil) == (v == expected),"package "+v)
@@ -129,6 +130,18 @@ NSRect(x: 0, y: 0, width: 900, height: 170).fill()
 ("QuickNote 2026 中文测试" as NSString).draw(at: NSPoint(x: 40, y: 50),
     withAttributes: [.font: NSFont.systemFont(ofSize: 56), .foregroundColor: NSColor.black])
 NSGraphicsContext.restoreGraphicsState()
+check(TextCapture.Outcome.missingImage(access: true, error: false) == .cancelled, "picker cancelled")
+check(TextCapture.Outcome.missingImage(access: true, error: true) == .invalidImage, "capture failure distinct from permission")
+check(TextCapture.Outcome.missingImage(access: false, error: true) == .access, "access guidance")
+let plain = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 900, pixelsHigh: 400,
+    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+NSGraphicsContext.saveGraphicsState()
+NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: plain)
+NSColor.white.setFill()
+NSRect(x: 0, y: 0, width: 900, height: 400).fill()
+NSGraphicsContext.restoreGraphicsState()
+check(TextCapture.Outcome.captured(plain.cgImage!, language: .zhHans) == .noText, "blank image never claims missing permission")
 let output = try TextCapture.recognize(bitmap.cgImage!, language: .zhHans)
 print("Vision", output)
 check(output.contains("2026") && output.contains("中文"), "OCR")

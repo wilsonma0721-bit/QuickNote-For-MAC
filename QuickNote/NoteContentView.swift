@@ -1077,6 +1077,9 @@ extension NoteContentView {
         item(L10n.noteHistory + "…", #selector(showHistory))
         item(L10n.collectText + "    " + HotKeyCombo.collect.displayString, #selector(collect))
         item(L10n.captureText + "    " + HotKeyCombo.ocr.displayString, #selector(capture))
+        let alternate = item(L10n.ocrClipboard, #selector(captureClipboard))
+        alternate.isAlternate = true
+        alternate.keyEquivalentModifierMask = .option
         menu.addItem(.separator())
         menu.group(Tools.editorTools, editorMenu())
         menu.group(Tools.workspaces, workspaceMenu())
@@ -1101,6 +1104,10 @@ extension NoteContentView {
 
     @objc private func collect() { onCollect?() }
     @objc private func capture() { onCapture?() }
+    @objc private func captureClipboard() {
+        let id = library.active
+        TextCapture.clipboard { [weak self] in self?.appendCapture($0, to: id) }
+    }
 
     var hasOpenHistory: Bool { historyDialog != nil }
     func dismissHistory() { historyDialog?.close() }
