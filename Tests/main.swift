@@ -1,4 +1,4 @@
-// swiftc QuickNote/{NoteStore,FileShelfStore,L10n,ExportName}.swift Tests/main.swift -o /tmp/qn-tests && /tmp/qn-tests
+// swiftc QuickNote/{NoteStore,FileShelfStore,L10n,ExportName,Workspaces}.swift Tests/main.swift -o /tmp/qn-tests && /tmp/qn-tests
 import AppKit
 
 let fm = FileManager.default
@@ -83,3 +83,36 @@ precondition(migrated.items.first?.fileName == legacy.displayName)
 let migratedBytes = try Data(contentsOf: shelfDir.appendingPathComponent(legacy.displayName))
 precondition(migratedBytes == Data([42]))
 print("Regression tests passed")
+
+let spaces = Workspaces(root: shelfDir, defaults: defaults)
+precondition(spaces.current.items.count == 1 && spaces.active == "")
+let original = spaces.current.url(for: spaces.current.items[0])
+try spaces.create("论文", copying: [original])
+let firstID = spaces.active
+try spaces.create("论文", copying: [])
+precondition(spaces.current.items.isEmpty && spaces.title == "论文 (2)")
+spaces.flush()
+spaces.select(firstID)
+let savedSpace = Workspaces(root: shelfDir, defaults: defaults)
+precondition(savedSpace.active == firstID && savedSpace.current.items.count == 1)
+let copied = savedSpace.current.url(for: savedSpace.current.items[0])
+precondition(copied != original && (try? Data(contentsOf: copied)) == Data([42]))
+precondition(savedSpace.current.add(urls:[root]).isEmpty)
+let archive = root.appendingPathComponent("bundle.zip")
+try NoteArchive.write(note: "中文 test🙂", files: [copied], to: archive)
+let extracted = root.appendingPathComponent("unpacked")
+let ditto = Process()
+ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+ditto.arguments = ["-x", "-k", archive.path, extracted.path]
+try ditto.run()
+ditto.waitUntilExit()
+precondition(ditto.terminationStatus == 0)
+let zipContents = extracted.appendingPathComponent("QuickNote")
+precondition((try? String(contentsOf: zipContents.appendingPathComponent("Note.md"), encoding: .utf8)) == "中文 test🙂")
+let attachment = zipContents.appendingPathComponent("Files").appendingPathComponent(copied.lastPathComponent)
+precondition((try? Data(contentsOf: attachment)) == Data([42]))
+do {
+    try NoteArchive.write(note: "never overwrite", files: [], to: archive)
+    preconditionFailure("ZIP overwrote existing file")
+} catch {}
+print("Independent workspace, ZIP extraction and collision tests passed")

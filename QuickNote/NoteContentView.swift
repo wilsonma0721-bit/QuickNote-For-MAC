@@ -27,8 +27,13 @@ final class NoteContentView: NSView {
     private let scrollView = NoteScrollView()
     private let tabs = NoteTabs()
     private var tabIDs: [String] = []
+    private var editorTrailing: NSLayoutConstraint!
+    private var previewLeading: NSLayoutConstraint!
+    private var splitConstraints: [NSLayoutConstraint] = []
+    private var isSplit = false
     private var editorTop: NSLayoutConstraint!
     private var notesButton: NSButton!
+    var makeWindowMenu: (() -> NSMenu)?
     var onCapture: (() -> Void)?
     var onCollect: (() -> Void)?
     private var saveWorkItem: DispatchWorkItem?
@@ -47,6 +52,7 @@ final class NoteContentView: NSView {
     private var historyDialog: HistoryDialog?
     private var titleResetWork: DispatchWorkItem?
     private var isExportingPDF = false
+    private var pendingArchives: Set<URL> = []
     private var flashMessage: FlashMessage?
     private var languageObserver: NSObjectProtocol?
 
@@ -57,6 +63,7 @@ final class NoteContentView: NSView {
     private var clearShelfButton: NSButton!
 
     private enum FlashMessage {
+        case zip
         case exportedMD
         case exportingPDF
         case exportedPDF
@@ -64,6 +71,7 @@ final class NoteContentView: NSView {
 
         var text: String {
             switch self {
+            case .zip: return "ZIP ✓"
             case .exportedMD: return L10n.flashExportedMD
             case .exportingPDF: return L10n.flashExportingPDF
             case .exportedPDF: return L10n.flashExportedPDF
@@ -115,7 +123,8 @@ final class NoteContentView: NSView {
         setupShelf()
         setupFindBar()
         setupTabs()
-        registerForDraggedTypes([.fileURL])
+        Syntax.paint(textView)
+        registerForDraggedTypes(FileShelfStore.dropTypes)
         applyLocalization()
         languageObserver = NotificationCenter.default.addObserver(
             forName: .quickNoteLanguageDidChange, object: nil, queue: .main
@@ -249,7 +258,7 @@ final class NoteContentView: NSView {
         textView.isRichText = false
         textView.importsGraphics = false
         textView.allowsUndo = true
-        textView.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        textView.font = .monospacedSystemFont(ofSize: Editing.size, weight: .regular)
         textView.textColor = .labelColor
         textView.backgroundColor = .clear
         textView.drawsBackground = false
@@ -272,6 +281,7 @@ final class NoteContentView: NSView {
     private func setupEditor(initialText: String) {
         configure(textView, initialText: initialText)
         editors[library.active] = textView
+        scrollView.onPinch = { [weak self] delta in self?.changeFont(Editing.size * (1 + delta)) }
         scrollView.onSwipe = { [weak self] delta in self?.stepTab(delta) }
         scrollView.documentView = textView
         scrollView.hasVerticalScroller = true
@@ -290,9 +300,14 @@ final class NoteContentView: NSView {
         v.translatesAutoresizingMaskIntoConstraints = false
         v.isHidden = true
         addSubview(v, positioned: .above, relativeTo: scrollView)
+        previewLeading = v.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10)
+        splitConstraints = [
+            scrollView.trailingAnchor.constraint(equalTo: centerXAnchor, constant: -3),
+            v.leadingAnchor.constraint(equalTo: centerXAnchor, constant: 3)
+        ]
         NSLayoutConstraint.activate([
             v.topAnchor.constraint(equalTo: scrollView.topAnchor),
-            v.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            previewLeading,
             v.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             v.bottomAnchor.constraint(equalTo: divider?.topAnchor ?? bottomAnchor, constant: -2),
         ])
@@ -306,7 +321,7 @@ final class NoteContentView: NSView {
         updateButton(notesButton, symbol: "square.stack", tip: L10n.notesMenu)
         divider?.toolTip = L10n.shelfTip
         refreshTabs()
-        shelfHeader.stringValue = L10n.shelfHeader
+        shelfHeader.stringValue = Workspaces.shared.title
         updateButton(settingsButton, symbol: "keyboard", tip: L10n.toolbarSettingsTooltip)
         updateButton(copyButton, symbol: "doc.on.doc", tip: L10n.toolbarCopyAllTooltip)
         updateButton(clearButton, symbol: "trash", tip: L10n.toolbarClearTooltip)
@@ -353,6 +368,7 @@ final class NoteContentView: NSView {
 
     /// 工具列按鈕 / 面板快捷鍵 / 主選單共用入口
     @objc func toggleLatexRender() {
+        if isSplit { toggleSplit() }
         if window?.isVisible != true {
             delegate?.noteViewDidRequestShowPanel()
         }
@@ -396,6 +412,9 @@ final class NoteContentView: NSView {
     }
 
     private func setupShelf() {
+        shelfView.onArchive = { [weak self] in self?.archive(all: false) }
+        shelfHeader.lineBreakMode = .byTruncatingTail
+        shelfHeader.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         shelfHeader.font = .systemFont(ofSize: 10, weight: .semibold)
         shelfHeader.textColor = .tertiaryLabelColor
         shelfHeader.translatesAutoresizingMaskIntoConstraints = false
@@ -427,11 +446,12 @@ final class NoteContentView: NSView {
         // 視窗尺寸而非反拉視窗；下方兩條 999 下限保住工作區/編輯區最低可用高度
         shelfHeightConstraint.priority = NSLayoutConstraint.Priority(450)
 
+        editorTrailing = scrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6)
         editorTop = scrollView.topAnchor.constraint(equalTo: topAnchor, constant: 40)
         NSLayoutConstraint.activate([
             editorTop,
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            editorTrailing,
             scrollView.bottomAnchor.constraint(equalTo: divider.topAnchor, constant: -2),
 
             divider.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
@@ -439,6 +459,7 @@ final class NoteContentView: NSView {
             divider.heightAnchor.constraint(equalToConstant: SplitDividerView.hotZoneHeight),
 
 
+            shelfHeader.trailingAnchor.constraint(lessThanOrEqualTo: pasteShelfButton.leadingAnchor, constant: -4),
             shelfHeader.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             shelfHeader.bottomAnchor.constraint(equalTo: shelfView.topAnchor, constant: -2),
             clearShelfButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
@@ -596,6 +617,7 @@ final class NoteContentView: NSView {
             flushSave()
             // 渲染態下清空 → 自動回源碼可編輯狀態（Undo 仍可整段復原）
             exitLatexRenderIfNeeded()
+            refreshEditing()
             focusEditor()
         }
     }
@@ -612,7 +634,7 @@ final class NoteContentView: NSView {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var url = dir.appendingPathComponent(FileNameLimit.fit(title, ext: ext))
         var i = 2
-        while FileManager.default.fileExists(atPath: url.path) {
+        while pendingArchives.contains(url) || FileManager.default.fileExists(atPath: url.path) {
             url = dir.appendingPathComponent(FileNameLimit.fit(title, suffix: "-\(i)", ext: ext))
             i += 1
         }
@@ -830,6 +852,7 @@ final class NoteContentView: NSView {
     // MARK: - 對外
 
     func focusEditor() {
+        guard !isHidden, window?.ignoresMouseEvents != true else { return }
         // 渲染態下編輯器隱藏：焦點交預覽，防止面板重顯後按鍵盲打進看不見的源碼
         if isLatexRendered {
             latexPreviewView.focusPreview()
@@ -847,14 +870,15 @@ final class NoteContentView: NSView {
 
     // MARK: - File drags outside the editor and table
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard (sender.draggingSource as? NSView)?.window !== window,
-              sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self],
-                options: [.urlReadingFileURLsOnly: true]) else { return [] }
-        return draggingUpdated(sender)
+        draggingUpdated(sender)
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard (sender.draggingSource as? NSView)?.window !== window else { return [] }
+        let board = sender.draggingPasteboard
+        guard (sender.draggingSource as? NSView)?.isDescendant(of: shelfView) != true,
+              board.availableType(from: FileShelfStore.dropTypes) != nil,
+              board.availableType(from: [.fileURL]) != nil || convert(sender.draggingLocation, from: nil).y < scrollView.frame.minY
+        else { return [] }
         hoverFiles(at: sender.draggingLocation)
         return .copy
     }
@@ -868,8 +892,8 @@ final class NoteContentView: NSView {
             leaveShelf()
             return textView.insertPaths(from: board, at: textView.convert(point, from: nil))
         }
-        guard (sender.draggingSource as? NSView)?.window !== window,
-              !FileShelfStore.shared.add(urls: FileShelfStore.readFileURLs(from: board)).isEmpty else {
+        guard (sender.draggingSource as? NSView)?.isDescendant(of: shelfView) != true,
+              FileShelfStore.shared.addFromPasteboard(board, ignoringText: true) else {
             leaveShelf()
             return false
         }
@@ -881,8 +905,14 @@ final class NoteContentView: NSView {
 // MARK: - 即時自動儲存（0.25s 防抖；App 終止時 flushSave 立即落地）
 
 extension NoteContentView: NSTextViewDelegate {
+    func textViewDidChangeSelection(_ notification: Notification) {
+        guard notification.object as? NoteEditor === textView else { return }
+        textView.updateHint()
+    }
+
     func textDidChange(_ notification: Notification) {
         guard notification.object as? NSTextView === textView else { return }
+        textView.updateHint()
         // 查找開著時編輯文字 → 高亮與計數即時跟隨（不跳轉，避免打斷輸入）
         if let bar = findBar, !bar.isHidden {
             updateFind(keyword: bar.field.stringValue, jump: false)
@@ -891,6 +921,7 @@ extension NoteContentView: NSTextViewDelegate {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.flushSave()
+            self.refreshEditing()
         }
         saveWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
@@ -1004,6 +1035,7 @@ extension NoteContentView {
         }
         let origin = textView.savedOrigin
         scrollView.documentView = textView
+        refreshEditing()
         refreshTabs()
         layoutDidChange()
         layoutSubtreeIfNeeded()
@@ -1053,6 +1085,11 @@ extension NoteContentView {
         item(L10n.noteHistory + "…", #selector(showHistory), in: menu)
         item(L10n.collectText + "    " + HotKeyCombo.collect.displayString, #selector(collect), in: menu)
         item(L10n.captureText + "    " + HotKeyCombo.ocr.displayString, #selector(capture), in: menu)
+        menu.addItem(.separator())
+        menu.group(Tools.editorTools, editorMenu())
+        menu.group(Tools.workspaces, workspaceMenu())
+        menu.group(Tools.clipboard, ClipboardHistory.shared.menu())
+        if let makeWindowMenu { menu.group(Tools.windowOptions, makeWindowMenu()) }
         let background = item(L10n.stableTransparency, #selector(toggleStableTransparency), in: menu)
         background.state = effectView.stable ? .on : .off
         if library.open.count > 1 {
@@ -1069,6 +1106,7 @@ extension NoteContentView {
     @objc private func collect() { onCollect?() }
     @objc private func capture() { onCapture?() }
 
+    var hasOpenHistory: Bool { historyDialog != nil }
     func dismissHistory() { historyDialog?.close() }
 
     @objc private func showHistory() {
@@ -1076,7 +1114,7 @@ extension NoteContentView {
         flushSave()
         let store = library.current
         store.history { [weak self] entries in
-            guard let self, self.window?.isVisible == true, self.library.current === store,
+            guard let self, !self.isHidden, self.window?.isVisible == true, self.library.current === store,
                   self.historyDialog == nil else { return }
             guard !entries.isEmpty else { HistoryDialog.message(L10n.noHistory); return }
             let dialog = HistoryDialog(entries: entries, store: store)
@@ -1117,5 +1155,147 @@ extension NoteContentView {
             store.text = editor.string
         } else { store.text = source + addition }
         refreshTabs()
+    }
+}
+
+extension NoteContentView {
+    private func workspaceMenu() -> NSMenu {
+        let menu = NSMenu()
+        let spaces = Workspaces.shared
+        menu.command(Tools.archiveSelection) { [weak self] in self?.archive(all: false) }
+        menu.command(Tools.archiveAll) { [weak self] in self?.archive(all: true) }
+        menu.addItem(.separator())
+        menu.command(Tools.newWorkspace + "…") { [weak self] in self?.createWorkspace(Tools.newWorkspace, files: []) }
+        menu.command(Tools.saveWorkspace + "…") { [weak self] in
+            let store = spaces.current
+            store.afterCopies { urls in
+                guard store === spaces.current else { return }
+                self?.createWorkspace(Tools.saveWorkspace, files: urls)
+            }
+        }
+        if !shelfView.selectedURLs().isEmpty {
+            menu.command(Tools.saveSelected + "…") { [weak self] in
+                guard let self else { return }
+                self.createWorkspace(Tools.saveSelected, files: self.shelfView.selectedURLs())
+            }
+        }
+        menu.addItem(.separator())
+        for (id, name) in [("", L10n.shelfHeader)] + spaces.names.sorted(by: { $0.value.localizedStandardCompare($1.value) == .orderedAscending }) {
+            menu.command(name, checked: spaces.active == id) { [weak self] in
+                spaces.select(id)
+                self?.showWorkspace()
+            }
+        }
+        return menu
+    }
+
+    private func showWorkspace() {
+        if findBar?.isHidden == false { closeFind() }
+        shelfView.switchWorkspace()
+        shelfHeader.stringValue = Workspaces.shared.title
+        keepShelfOpen()
+        cancelTransientShelf()
+    }
+
+    private func createWorkspace(_ title: String, files: [URL]) {
+        let alert = NSAlert()
+        alert.messageText = title
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: Tools.create)
+        alert.addButton(withTitle: L10n.cancelButton)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let name = String(field.stringValue.prefix(80)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { NSSound.beep(); return }
+        do {
+            try Workspaces.shared.create(name, copying: files)
+            showWorkspace()
+        } catch { HistoryDialog.message(error.localizedDescription) }
+    }
+
+    private func archive(all: Bool) {
+        let note = textView.string
+        let selected = shelfView.selectedURLs()
+        let url = makeExportURL(forText: note, fileExtension: "zip")
+        pendingArchives.insert(url)
+        NoteArchive.jobs.enter()
+        FileShelfStore.shared.afterCopies { files in
+            NoteArchive.queue.async {
+                let output = Result { try NoteArchive.write(note: note, files: all ? files : selected, to: url) }
+                DispatchQueue.main.async {
+                    self.pendingArchives.remove(url)
+                    NoteArchive.jobs.leave()
+                    switch output {
+                    case .success: self.flashTitle(.zip, color: .systemGreen)
+                    case .failure(let error): HistoryDialog.message(error.localizedDescription)
+                    }
+                }
+            }
+        }
+    }
+}
+
+extension NoteContentView {
+    private func editorMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.command(Tools.split, checked: isSplit) { [weak self] in self?.toggleSplit() }
+        menu.command(Tools.stats) { [weak self] in
+            guard let text = self?.textView.string else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let totals = Editing.stats(text)
+                DispatchQueue.main.async {
+                    let labels = Tools.counts.components(separatedBy: " / ")
+                    HistoryDialog.message(zip(labels, totals).map { "\($0)   \($1)" }.joined(separator: "\n"))
+                }
+            }
+        }
+        menu.addItem(.separator())
+        menu.command(Tools.larger) { [weak self] in self?.changeFont(Editing.size.rounded() + 1) }
+        menu.command(Tools.smaller) { [weak self] in self?.changeFont(Editing.size.rounded() - 1) }
+        menu.command(Tools.resetText + "   13 pt") { [weak self] in self?.changeFont(13) }
+        menu.addItem(.separator())
+        for (name, key) in [(Tools.snippets + "   /frac ⇥", Editing.snippets),
+                            (Tools.calculate + "   1+2= ⇥", Editing.calculate),
+                            (Tools.highlight, Editing.highlight)] {
+            menu.command(name, checked: Editing.enabled(key)) { [weak self] in
+                UserDefaults.standard.set(Editing.enabled(key), forKey: key)
+                self?.refreshEditing()
+            }
+        }
+        return menu
+    }
+
+    private func changeFont(_ size: CGFloat) {
+        let value = max(9, min(40, size))
+        UserDefaults.standard.set(value, forKey: Editing.sizeKey)
+        let font = NSFont.monospacedSystemFont(ofSize: value, weight: .regular)
+        for editor in editors.values { editor.font = font }
+        textView.updateHint()
+    }
+
+    private func refreshEditing() {
+        Syntax.paint(textView)
+        textView.updateHint()
+        if isSplit { latexPreviewView.render(text: textView.string) }
+    }
+
+    private func toggleSplit() {
+        exitLatexRenderIfNeeded()
+        let preview = latexPreviewView
+        isSplit.toggle()
+        if isSplit {
+            NSLayoutConstraint.deactivate([editorTrailing, previewLeading])
+            NSLayoutConstraint.activate(splitConstraints)
+            preview.onRenderReady = nil
+            preview.isHidden = false
+            layoutSubtreeIfNeeded()
+            preview.render(text: textView.string)
+        } else {
+            NSLayoutConstraint.deactivate(splitConstraints)
+            NSLayoutConstraint.activate([editorTrailing, previewLeading])
+            preview.isHidden = true
+        }
+        focusEditor()
     }
 }

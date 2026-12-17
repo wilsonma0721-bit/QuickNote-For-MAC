@@ -3,7 +3,7 @@
 //  QuickNote
 //
 //  自由懸浮面板控制器（精簡版）：
-//  ・顯示/隱藏只由全域快捷鍵與選單列觸發（無輪詢、無邊緣喚出、無競態）
+//  ・全域快捷鍵、選單列及可選的貼邊顯示
 //  ・完整 frame 持久化（單一鍵 QuickNote.panelFrame，NSStringFromRect）
 //  ・啟動恢復與螢幕參數變更時做安全校正，防視窗消失在螢幕外；
 //    拖曳過程不鎖單螢幕，允許跨螢幕自由移動
@@ -23,6 +23,7 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
 
 
     private let panel: FloatingPanel
+    private(set) lazy var windowTools = WindowTools(panel, contentView)
     let contentView: NoteContentView
 
     private var saveFrameWorkItem: DispatchWorkItem?
@@ -61,6 +62,8 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
         }
 
         panel.delegate = self
+        windowTools.onHide = { [weak self] in self?.hidePanel() }
+        windowTools.onReveal = { [weak self] in self?.showIfHidden() }
 
         // 外接螢幕插拔 / 解析度變更 → 安全校正（防視窗丢失）
         screenObserver = NotificationCenter.default.addObserver(
@@ -68,6 +71,7 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
             object: nil, queue: .main
         ) { [weak self] _ in
             self?.clampFrameToScreens()
+            if self?.windowTools.isDocked == true { self?.windowTools.reveal() }
         }
     }
 
@@ -80,7 +84,9 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
 
     /// 快捷鍵 / 選單列：顯示 ↔ 隱藏
     func toggleFromHotKey() {
-        if panel.isVisible {
+        if panel.isVisible && panel.ignoresMouseEvents {
+            windowTools.toggleThrough()
+        } else if panel.isVisible {
             hidePanel()
         } else {
             showPanel()
@@ -89,6 +95,7 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
 
     private func showPanel() {
         clampFrameToScreens()
+        windowTools.prepareToShow()
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         panel.makeKey()
@@ -134,6 +141,7 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
     }
 
     func resetPosition() {
+        if windowTools.isDocked { windowTools.reveal() }
         let frame = Self.defaultFrame()
         panel.setFrame(frame, display: panel.isVisible, animate: false)
         persistFrame()
@@ -146,6 +154,7 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
 
     /// App 結束清理（無監聽器/計時器殘留）
     func shutdown() {
+        windowTools.removeHandle()
         saveFrameWorkItem?.cancel()
         saveFrameWorkItem = nil
         if let o = screenObserver {
@@ -262,6 +271,7 @@ extension FloatingPanelController: NSWindowDelegate {
     @objc func toggleLatexRender() { contentView.toggleLatexRender() }
 
     func windowDidMove(_ notification: Notification) {
+        windowTools.moved()
         schedulePersistFrame()
     }
 

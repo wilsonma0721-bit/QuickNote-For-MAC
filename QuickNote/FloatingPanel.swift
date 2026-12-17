@@ -14,6 +14,7 @@ import Carbon.HIToolbox   // kVK_Return 等硬體鍵碼
 
 final class FloatingPanel: NSPanel {
 
+    weak var tools: WindowTools?
     static let minimumSize = NSSize(width: 280, height: 320)
     static let initialSize = NSSize(width: 360, height: 480)
     private var frameBeforeFill: NSRect?
@@ -58,6 +59,10 @@ final class FloatingPanel: NSPanel {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         // 只取四個核心修飾鍵，Caps Lock / Fn / 輸入法旗標不會干擾比對
         let coreMods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if tools?.isPrivate == true {
+            if coreMods == [.command, .shift] && event.keyCode == kVK_ANSI_P { tools?.togglePrivacy() }
+            return coreMods.contains(.command) && event.keyCode != kVK_ANSI_Q
+        }
         // 焦點在查找條或任何行內輸入框（如工作區原地重命名 field editor）→ 放行給文字編輯
         if focusIsInActiveFieldEditor() {
             return super.performKeyEquivalent(with: event)
@@ -148,6 +153,10 @@ final class FloatingPanel: NSPanel {
         }
         if matches(HotKeyCombo.loadExportMD()) {
             content.exportMarkdown()
+            return true
+        }
+        if flags == [.command, .shift] && code == kVK_ANSI_P, let tools {
+            tools.togglePrivacy()
             return true
         }
         if flags == .command && code == kVK_ANSI_T { content.addTab(); return true }
@@ -282,12 +291,15 @@ final class EdgeResizeContainerView: NSView {
         hoverArea = area
     }
 
+    var pointerChanged: ((Bool) -> Void)?
     override func mouseEntered(with event: NSEvent) {
+        pointerChanged?(true)
         updateResizeCursor(event)
     }
 
     /// 從縮放邊直接移出視窗：復位邊緣狀態與游標（縮放拖曳中不干預）
     override func mouseExited(with event: NSEvent) {
+        pointerChanged?(false)
         if !resizing && wasOnEdge {
             wasOnEdge = false
             NSCursor.arrow.set()
@@ -477,6 +489,7 @@ final class TitleBarDragView: NSView {
             return
         }
         // WindowServer 原生拖曳：全螢幕任意 2D、跨螢幕、系統級跟手
+        (window as? FloatingPanel)?.tools?.beginTitleDrag()
         window?.performDrag(with: event)
     }
 }

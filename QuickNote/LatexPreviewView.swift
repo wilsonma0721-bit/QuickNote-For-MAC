@@ -23,6 +23,7 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
     private static let bridgeName = "latexBridge"
 
     private var webView: WKWebView?
+    private let formulaImage = FormulaImage()
     private var pageLoaded = false
     private var pendingBase64: String?
     private var lastRenderedBase64: String?
@@ -192,6 +193,18 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
         if let dict = message.body as? [String: Any],
            (dict["status"] as? String) == "rendered" {
             onRenderReady?()
+        } else if message.frameInfo.isMainFrame, let body = message.body as? [String:String],
+                  body["status"] == "formula", let html = body["html"], html.utf8.count < 2_000_000 {
+            let menu = NSMenu()
+            menu.command(Tools.formulaPNG) { [weak self] in
+                self?.formulaImage.make(html: html) { data in
+                    guard let data else { NSSound.beep(); return }
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setData(data, forType: .png)
+                }
+            }
+            let point = convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
+            menu.popUp(positioning: nil, at: point, in: self)
         }
     }
 
@@ -470,6 +483,20 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
                   requestAnimationFrame(() => bridge.postMessage({ status: "rendered" }));
                 }
 
+                window.formulaDocument = function(el) {
+                  const css = document.querySelector('link[href*="katex.min.css"]');
+                  const link = css ? css.cloneNode(false).outerHTML : "";
+                  return '<!doctype html><meta charset="utf-8">' + link +
+                    '<style>body{margin:0;background:transparent;color:#171717;overflow:hidden}' +
+                    '#expression{padding:10px;display:inline-block;width:max-content;white-space:nowrap;font-size:20px}</style>' +
+                    '<div id="expression">' + el.outerHTML + '</div>';
+                };
+                document.addEventListener("contextmenu", event => {
+                  const el = event.target.closest(".katex,.math-fallback");
+                  if (!el || !event.isTrusted) return;
+                  event.preventDefault();
+                  bridge.postMessage({ status: "formula", html: window.formulaDocument(el) });
+                });
                 window.__setTheme = function(dark) {
                   document.body.classList.toggle("dark", !!dark);
                   // 根滾動區域掛在 documentElement：深淺色滾動條即時跟隨主題

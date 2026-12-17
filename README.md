@@ -10,9 +10,21 @@
 
 ## 中文 🇨🇳
 
-常驻屏幕顶层的半透明毛玻璃面板：上半部分是实时纯文本笔记编辑器，下半部分是临时文件暂存区（Shelf），全局快捷键秒开秒关。**纯 AppKit 构建，零第三方依赖**，常驻菜单栏、不占 Dock。
+常驻屏幕顶层的半透明毛玻璃面板：上半部分是实时纯文本笔记编辑器，下半部分是临时文件暂存区（Shelf），全局快捷键秒开秒关。**原生 AppKit 界面**，常驻菜单栏、不占 Dock。
 
-### v1.4 使用指南
+### v1.5 使用指南
+
+顶部叠页图标集中放置新工具，编辑区默认保持单栏。
+
+- **编辑与预览** 支持实时分屏 Markdown 和 LaTeX，含表格、任务列表、标题、代码块。右键单个公式，选「复制公式为透明 PNG」。预览和 PDF 沿用在线加载的排版资源，离线时预览可能降级为原文和 Unicode 符号。
+- **输入辅助** 在行末输入 `/frac`、`/sqrt`、`/sum`、`/int`、`/lim` 或 `/vec`，按 Tab 插入模板。单独一行输入 `128*36=`，看到 4608 后按 Tab 接受。计算使用浮点数，支持四则运算和括号。代码高亮自动匹配 Swift、Python、JavaScript 常用语法和围栏代码块。为保持速度，长度达到 20 万 UTF-16 单元时跳过高亮，每次最多标记 5,000 处。三项辅助均可关闭。
+- **字号与字数** 在编辑区双指捏合或用「编辑与预览」菜单调节 9–40 pt 字号。原窗口缩放键不变。字数统计按当前便签显示汉字、英文单词、字符和行数。
+- **工作区** 支持文件、图片、PDF、网页链接和文字。拖到正文保留原路径，拖到工作区保存副本，网址存为 .webloc，文字存为 .txt。可新建独立工作区、另存全部或选中项，重启后保留。右键选中项打包，ZIP 内含当前便签 Note.md 和选中资料。打包整个工作区要单独选择，输出到「下载」。
+- **窗口与隐私** 在叠页和菜单栏都能找到。可选贴边吸附、离开后隐藏、呼出时跟随鼠标所在显示器。移到边缘把手可展开。鼠标穿透后按一次呼出快捷键（默认 ⌘N）即可恢复。面板内按 ⇧⌘P 模糊或显示内容。隐私模式仅遮挡画面，不加密文件。
+- **剪贴板历史** 每次启动默认关闭，手动打开后仅在内存中保留后续复制的文字、图片、文件引用，最多 20 条、合计 24 MiB。选择一条重新复制。隐私模式暂停记录，关闭历史或退出即清空。会跳过常见隐私标记，处理敏感内容时建议关闭。
+- **历史与外观** 历史改为单列，选中后按空格切换全文，上下键切换版本。标签底色跟随透明度，四角缩放区域扩大。切换桌面时若仍有闪白，可在叠页菜单启用「稳定透明（关闭模糊）」。空白页也能导出 Markdown 和单页 PDF。
+
+### 便签与收集
 
 - **便签与工具**。点击顶部叠页图标新建、切换、关闭或重新打开便签。单张时隐藏标签栏，多张时可在编辑区横滑。每张打开的便签都有自己的光标和撤销记录。关闭保留文件，暂存区由所有便签共用。
 - **历史版本**。从叠页菜单选择历史版本，按时间预览、恢复或清空。连续编辑约每 30 秒保留一份旧内容，清空、恢复前会额外保留非空原文。每张最多 30 份，目标上限 64 MiB，至少保留最近一次快照。历史存放在本机，清空正文不会清除历史。
@@ -73,16 +85,28 @@ open QuickNote.app
 
 - 第一张便签沿用 `~/Library/Application Support/QuickNote/note.md`，其他便签在同目录的 `Notes/`。经典版只显示第一张，回退前可单独导出其他便签。
 - 历史版本放在主目录的 `History/` 和 `Notes/History/`。备份时请保留整个 QuickNote 目录及偏好设置。
-- 暂存文件：`~/Library/Application Support/QuickNote/Shelf/`
+- 暂存文件：`~/Library/Application Support/QuickNote/Shelf/`, `~/Library/Application Support/QuickNote/Workspaces/`
 - 偏好设置：`UserDefaults`（bundle id `local.quicknote.QuickNote`）
 
 ---
 
 ## ENGLISH 🇬🇧
 
-An always-on-top translucent frosted-glass panel: a real-time plain-text note editor on top, a temporary file shelf below, toggled instantly via a global hotkey. **Built purely with AppKit, zero third-party dependencies.** Lives in the Menu Bar, never in the Dock.
+An always-on-top translucent frosted-glass panel: a real-time plain-text note editor on top, a temporary file shelf below, toggled instantly via a global hotkey. **Native AppKit interface.** Lives in the Menu Bar, never in the Dock.
 
-### New in 1.4
+### New in 1.5
+
+Open the stack menu for the new tools. The editor starts in single-column mode.
+
+- **Editing & Preview** offers live split Markdown and LaTeX, including tables, tasks, headings and fenced code. Right-click a formula to copy a transparent PNG. Preview and PDF use online typesetting resources. Offline preview may fall back to plain text and Unicode.
+- **Typing** supports Tab to accept math templates (`/frac`, `/sqrt`, `/sum`, `/int`, `/lim`, `/vec`) and arithmetic suggestions such as `128*36=` on a line by itself. Calculations use floating-point arithmetic. Automatic syntax coloring recognizes common Swift, Python and JavaScript patterns and fenced blocks. Highlighting runs below 200,000 UTF-16 units, up to 5,000 tokens per pass. These features are individually switchable.
+- **Text size** is adjustable from 9 to 40 pt in the menu or with a pinch. Existing window zoom shortcuts still work. Statistics count Han characters, English words, characters and lines.
+- **Workspaces** store independent sets of copied files, images, PDFs, web links (.webloc) and text (.txt). Drop files on the editor to insert original paths. Save the whole shelf or just a selection as another workspace. Right-click selected items to ZIP them with the current Note.md in Downloads. A separate command includes the entire workspace.
+- **Window & Privacy** is also available from the menu bar. Enable snapping, auto-hide or following the pointer’s display on summon. Hover the edge handle to reopen. Press the panel shortcut (default ⌘N) to exit click-through. ⇧⌘P blurs or reveals the panel. This visual cover does not encrypt data.
+- **Clipboard History** starts off each launch. Enable it to keep up to 20 subsequent copies of text, images and file references in memory (24 MiB total). Pick an item to copy it again. Recording pauses in privacy mode. Turning history off or quitting clears it. Common concealed items are skipped. Turn it off for sensitive work.
+- **History** opens as a list. Space toggles full text and arrow keys move between versions. Tabs respect opacity and corner hit areas are larger. Try stable transparency without blur if switching Spaces still flashes. Blank notes export to Markdown and one-page PDF.
+
+### Notes and capture
 
 Use the stack icon for notes and version history. The tab strip appears with two or more notes. Swipe horizontally in the editor or use Control-Tab. Close keeps a note available for reopening. The first note remains in `note.md` for compatibility with Classic. Other files live in `Notes/`. Local snapshots in `History/` and `Notes/History/` are limited to 30 per note, targeting 64 MiB and retaining the newest snapshot. Clear history separately from the text.
 
@@ -129,7 +153,7 @@ Push a `v*` tag → GitHub Actions syncs the version, builds, packages the zip, 
 ### Data Locations
 
 - Notes: `~/Library/Application Support/QuickNote/note.md`
-- Shelf files: `~/Library/Application Support/QuickNote/Shelf/`
+- Shelf files: `~/Library/Application Support/QuickNote/Shelf/`, `~/Library/Application Support/QuickNote/Workspaces/`
 - Preferences: `UserDefaults` (bundle id `local.quicknote.QuickNote`)
 
 ---

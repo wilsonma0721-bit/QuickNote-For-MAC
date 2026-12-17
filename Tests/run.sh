@@ -4,12 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-swiftc -O QuickNote/{NoteStore,FileShelfStore,L10n,ExportName}.swift Tests/main.swift -o "$tmp/regression"
+swiftc -O QuickNote/{NoteStore,FileShelfStore,L10n,ExportName,Workspaces}.swift Tests/main.swift -o "$tmp/regression"
 "$tmp/regression"
 mkdir -p "$tmp/src" "$tmp/home/Downloads" "$tmp/home/Library"
 cp QuickNote/*.swift "$tmp/src/"
 # Same-file private access for UI tests, no test code in the release.
 cat Tests/Integration/Checks.swift >> "$tmp/src/NoteContentView.swift"
+cat Tests/Integration/Tools.swift >> "$tmp/src/NoteContentView.swift"
 cat Tests/Integration/Services.swift >> "$tmp/src/AppDelegate.swift"
 cat Tests/Integration/HistoryChecks.swift >> "$tmp/src/HistoryDialog.swift"
 cp Tests/Integration/{main,ResizeChecks}.swift "$tmp/src/"

@@ -13,7 +13,7 @@ import AppKit
 
 final class FileShelfStore {
 
-    static let shared = FileShelfStore()
+    static var shared: FileShelfStore { Workspaces.shared.current }
 
     struct Item: Codable, Equatable, Hashable {
         let fileName: String    // 暫存目錄內的唯一檔名（= displayName）
@@ -26,11 +26,11 @@ final class FileShelfStore {
     /// 任何增刪後回呼（UI 刷新）
     var onChange: (() -> Void)?
 
-    private let listKey = "QuickNote.shelfItems"
+    private let listKey: String
 
     let directory: URL
     private let defaults: UserDefaults
-    private static let defaultURL: URL = {
+    static let defaultURL: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory,
                                             in: .userDomainMask)[0]
         let dir = base.appendingPathComponent("QuickNote/Shelf", isDirectory: true)
@@ -39,7 +39,8 @@ final class FileShelfStore {
         return dir
     }()
 
-    init(directory: URL = FileShelfStore.defaultURL, defaults: UserDefaults = .standard) {
+    init(directory: URL = FileShelfStore.defaultURL, defaults: UserDefaults = .standard, listKey: String = "QuickNote.shelfItems") {
+        self.listKey = listKey
         self.directory = directory
         self.defaults = defaults
         if let data = defaults.data(forKey: listKey),
@@ -233,7 +234,8 @@ final class FileShelfStore {
         let dirPath = directory.standardizedFileURL.path
         let sources = urls.map { Self.resolveFileURL($0) }.filter {
             let p = $0.standardizedFileURL.path
-            guard FileManager.default.fileExists(atPath: p), p != dirPath else { return false }
+            guard p != "/", p != dirPath, !dirPath.hasPrefix(p + "/"),
+                  FileManager.default.fileExists(atPath: p) else { return false }
             if allowFromSelf { return true }
             return !p.hasPrefix(dirPath + "/")
         }
@@ -291,6 +293,17 @@ final class FileShelfStore {
         }
     }
 
+    static let dropTypes: [NSPasteboard.PasteboardType] = [.fileURL, .URL, .string, .png, .tiff, .pdf]
+
+    func afterCopies(_ completion: @escaping ([URL]) -> Void) {
+        ioQueue.async {
+            DispatchQueue.main.async {
+                self.drainPendingAdded()
+                completion(self.items.map(self.url))
+            }
+        }
+    }
+
     /// 從剪貼板收納：檔案 URL 優先；其次 PDF / PNG / TIFF / 任意 NSImage；最後純文字。
     /// ignoringText = false 時，若剪貼板同時有純文字則不搶（讓文字照常貼進編輯器）。
     func addFromPasteboard(_ pb: NSPasteboard = .general, ignoringText: Bool = false) -> Bool {
@@ -301,6 +314,15 @@ final class FileShelfStore {
         }
         // 2. 純文字共存時尊重文字貼上（除非明確要求收納）
         if !ignoringText && pb.string(forType: .string) != nil { return false }
+
+        if ignoringText,
+           let raw = (pb.string(forType: .URL) ?? pb.string(forType: .string))?.trimmingCharacters(in: .whitespacesAndNewlines),
+           raw.utf8.count < 8192, raw.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+           let url = URL(string: raw), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+           let host = url.host, !host.isEmpty,
+           let data = try? PropertyListSerialization.data(fromPropertyList: ["URL": url.absoluteString], format: .xml, options: 0) {
+            return addData(data, fileExtension: "webloc", displayName: host + ".webloc") != nil
+        }
 
         let fmt = DateFormatter()
         fmt.dateFormat = "yyyy-MM-dd_HHmmss"

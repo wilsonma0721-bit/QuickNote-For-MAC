@@ -33,7 +33,7 @@ final class FileShelfView: NSView {
     /// 正在原地重命名（ClipView 據此放行文字編輯點擊）
     fileprivate var isRenamingActive: Bool { activeRenameField != nil }
     private let emptyLabel = NSTextField(labelWithString: "")
-    private let store = FileShelfStore.shared
+    private var store = FileShelfStore.shared
     private var nameColumn: NSTableColumn?
     private var sizeColumn: NSTableColumn?
     private var dateColumn: NSTableColumn?
@@ -44,6 +44,7 @@ final class FileShelfView: NSView {
 
     /// 查找過濾詞（Finder 式）：非空時只顯示檔名包含關鍵字的條目；設 nil 還原全部。
     /// 同詞去重：查找開著時筆記區每打一字不再觸發列表全量刷新
+    var onArchive: (() -> Void)?
     var onDropHover: (() -> Void)?
     var onDropExit: (() -> Void)?
     var onDropAccepted: (() -> Void)?
@@ -93,16 +94,35 @@ final class FileShelfView: NSView {
         layer?.addSublayer(marqueeLayer)
         refreshMarqueeColors()
         tableView.shelfContainer = self
-        reload()
-        store.onChange = { [weak self] in
-            self?.reload()
-            if self?.store.items.isEmpty == true { self?.onEmpty?() }
-        }
+        bindStore()
         applyLocalization()
         languageObserver = NotificationCenter.default.addObserver(
             forName: .quickNoteLanguageDidChange, object: nil, queue: .main
         ) { [weak self] _ in
             self?.applyLocalization()
+        }
+    }
+
+    func switchWorkspace() {
+        QuickLookController.shared.closePreviewIfOpen(restoreFocus: false)
+        if isRenamingActive { window?.makeFirstResponder(tableView) }
+        store.onChange = nil
+        tableView.deselectAll(nil)
+        quickLookStartURL = nil
+        pendingSelectionAfterDelete = nil
+        pendingSelectedFileNameAfterRename = nil
+        metaCache.removeAll()
+        thumbnailRequested.removeAll()
+        thumbnailCache.removeAllObjects()
+        store = FileShelfStore.shared
+        bindStore()
+    }
+
+    private func bindStore() {
+        reload()
+        store.onChange = { [weak self] in
+            self?.reload()
+            if self?.store.items.isEmpty == true { self?.onEmpty?() }
         }
     }
 
@@ -204,7 +224,7 @@ final class FileShelfView: NSView {
         tableView.setDraggingSourceOperationMask(.copy, forLocal: true)
         tableView.setDraggingSourceOperationMask(.copy, forLocal: false)
         // 也接受外部檔案拖入收納
-        tableView.registerForDraggedTypes([.fileURL])
+        tableView.registerForDraggedTypes(FileShelfStore.dropTypes)
         tableView.draggingDestinationFeedbackStyle = .gap
 
         // Delete 鍵移除、Return 鍵原地重命名、⌘O/⌘↓ 開啟、Space 預覽
@@ -515,8 +535,7 @@ extension FileShelfView: NSTableViewDataSource {
                    proposedRow row: Int,
                    proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
         if (info.draggingSource as? NSTableView) === tableView { return [] }
-        let ok = info.draggingPasteboard.canReadObject(forClasses: [NSURL.self],
-                                                       options: [.urlReadingFileURLsOnly: true])
+        let ok = info.draggingPasteboard.availableType(from: FileShelfStore.dropTypes) != nil
         if ok { onDropHover?() }
         return ok ? .copy : []
     }
@@ -525,12 +544,8 @@ extension FileShelfView: NSTableViewDataSource {
                    acceptDrop info: NSDraggingInfo,
                    row: Int,
                    dropOperation: NSTableView.DropOperation) -> Bool {
-        guard let urls = info.draggingPasteboard.readObjects(
-            forClasses: [NSURL.self],
-            options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty else {
-            return false
-        }
-        guard !store.add(urls: urls).isEmpty else { onDropExit?(); return false }
+        guard (info.draggingSource as? NSTableView) !== tableView,
+              store.addFromPasteboard(info.draggingPasteboard, ignoringText: true) else { onDropExit?(); return false }
         onDropAccepted?()
         return true
     }
@@ -574,7 +589,7 @@ extension FileShelfView: NSTableViewDelegate {
                 QLThumbnailGenerator.shared.generateBestRepresentation(for: req) { [weak self] rep, _ in
                     guard let rep else { return }
                     DispatchQueue.main.async {
-                        guard let self else { return }
+                        guard let self, self.store.directory.path == url.deletingLastPathComponent().path else { return }
                         self.thumbnailCache.setObject(rep.nsImage, forKey: fileName as NSString)
                         // 只更新目前仍在畫面上的對應列
                         if let i = self.displayItems.firstIndex(where: { $0.fileName == fileName }),
@@ -771,6 +786,7 @@ extension FileShelfView: NSMenuDelegate {
         let copy = menu.addItem(withTitle: L10n.menuCopy,
                                 action: #selector(menuCopy), keyEquivalent: "")
         copy.target = self
+        menu.command(Tools.archiveSelection) { [weak self] in self?.onArchive?() }
         menu.addItem(.separator())
         let remove = menu.addItem(withTitle: L10n.contextTrash,
                                   action: #selector(menuRemove), keyEquivalent: "")

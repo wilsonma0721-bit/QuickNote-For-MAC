@@ -12,6 +12,48 @@ final class NoteEditor: NSTextView {
     var onFileHover: ((NSPoint) -> Void)?
     var onFileExit: (() -> Void)?
 
+    var hasSyntax = false
+    private let hint = NSTextField(labelWithString: "")
+
+    func updateHint() {
+        hint.isHidden = true
+        let caret = selectedRange()
+        guard caret.length == 0, !hasMarkedText(),
+              let suggestion = Suggestion.at(string as NSString, cursor: caret.location),
+              let layout = layoutManager, let container = textContainer else { return }
+        let glyph = layout.glyphIndexForCharacter(at: caret.location - 1)
+        let rect = layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+        if hint.superview == nil {
+            hint.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
+            hint.textColor = .secondaryLabelColor
+            hint.drawsBackground = true
+            hint.backgroundColor = .controlBackgroundColor
+            addSubview(hint)
+        }
+        hint.stringValue = " " + suggestion.replacement + "  ⇥ "
+        hint.sizeToFit()
+        let x = rect.maxX + textContainerOrigin.x + 4
+        let y = rect.minY + textContainerOrigin.y
+        let fits = x + hint.frame.width <= bounds.width && caret.location == (string as NSString).length
+        hint.setFrameOrigin(NSPoint(x: fits ? x : max(0, bounds.width - hint.frame.width - 6),
+                                    y: fits ? y : (y > hint.frame.height ? y - hint.frame.height : y + rect.height)))
+        hint.isHidden = false
+    }
+
+    override func insertTab(_ sender: Any?) {
+        let range = selectedRange()
+        guard range.length == 0, !hasMarkedText(), selectedRanges.count == 1,
+              let item = Suggestion.at(string as NSString, cursor: range.location) else {
+            super.insertTab(sender)
+            return
+        }
+        let location = range.location - item.length
+        breakUndoCoalescing()
+        insertText(item.replacement, replacementRange: NSRange(location: location, length: item.length))
+        setSelectedRange(NSRange(location: location + item.offset, length: 0))
+        breakUndoCoalescing()
+    }
+
     private func isFile(_ info: NSDraggingInfo) -> Bool {
         info.draggingPasteboard.availableType(from: [.fileURL]) != nil
     }
@@ -54,6 +96,8 @@ final class NoteEditor: NSTextView {
 }
 
 final class NoteScrollView: NSScrollView {
+    var onPinch: ((CGFloat) -> Void)?
+    override func magnify(with event: NSEvent) { onPinch?(event.magnification) }
     var onSwipe: ((Int) -> Void)?
     private var distance: CGFloat = 0
     private var handled = false

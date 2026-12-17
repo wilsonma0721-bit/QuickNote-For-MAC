@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var captureKeys: [HotKeyManager] = []
     private var captureFeedback: DispatchWorkItem?
     private var collectItem: NSMenuItem!
+    private var windowItem: NSMenuItem!
     private var ocrItem: NSMenuItem!
 
     /// 選單中的「顯示 / 隱藏」項目（隨面板狀態更新標題）
@@ -117,11 +118,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let languageObserver { NotificationCenter.default.removeObserver(languageObserver) }
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard NoteArchive.jobs.wait(timeout: .now()) == .timedOut else { return .terminateNow }
+        NoteArchive.jobs.notify(queue: .main) { sender.reply(toApplicationShouldTerminate: true) }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         guard let panelController else { return }
         panelController.flushPendingSave()   // 確保防抖儲存中的最後一次輸入落地
         panelController.contentView.library.flush()             // 等背景寫盤完成
-        FileShelfStore.shared.waitForPendingIO()   // 等背景拷貝完成，防孤兒半截檔
+        Workspaces.shared.flush()   // 等背景拷貝完成，防孤兒半截檔
         panelController.shutdown()           // 移除全域監聽、停計時器
         hotKeyManager?.unregister()
     }
@@ -252,6 +259,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         collectItem.target = self
         ocrItem = menu.addItem(withTitle: L10n.captureText, action: #selector(captureRegion), keyEquivalent: "")
         ocrItem.target = self
+        windowItem = menu.addItem(withTitle: Tools.windowOptions, action: nil, keyEquivalent: "")
+        windowItem.submenu = panelController.windowTools.menu()
         menu.addItem(.separator())
         let reset = NSMenuItem(title: L10n.menuResetPosition,
                                 action: #selector(resetPosition), keyEquivalent: "")
@@ -328,6 +337,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 每次打開選單時，依面板實際可見狀態更新標題
     func menuNeedsUpdate(_ menu: NSMenu) {
+        windowItem?.title = Tools.windowOptions
+        windowItem?.submenu = panelController.windowTools.menu()
         refreshToggleMenuTitle()
     }
 

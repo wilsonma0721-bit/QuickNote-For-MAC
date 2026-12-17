@@ -98,6 +98,7 @@ view.testOpacity()
 view.testHistoryUI()
 panel.makeKeyAndOrderFront(nil)
 view.testTabs()
+view.checkTools()
 let large = NoteStore(fileURL: root.appendingPathComponent("big.md"))
 large.text = String(repeating:"x 🙂 中文\n",count:100000)
 let big = NoteContentView(library: NoteLibrary(primary:large, defaults:UserDefaults(suiteName: UUID().uuidString)!))
@@ -156,6 +157,8 @@ for _ in 0..<1000 {
 }
 check(Set(shelf.items.map(\.fileName)).count == 1001, "1000 duplicate names")
 testCorners()
+checkClip()
+checkWindowTools()
 AppDelegate().testService()
 if ProcessInfo.processInfo.environment["QUICKNOTE_TEST_HOTKEYS"] == "1" {
     for combo in [HotKeyCombo.collect, HotKeyCombo.ocr] {
