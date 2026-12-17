@@ -44,7 +44,6 @@ final class L10n {
         case noteName
         case newNote
         case closeNote
-        case reopenNote
         case noteHistory
         case noHistory
         case restoreNote
@@ -194,7 +193,6 @@ final class L10n {
             .noteName: "便箋",
             .newNote: "新增便箋",
             .closeNote: "關閉此便箋",
-            .reopenNote: "重新開啟",
             .noteHistory: "版本記錄",
             .noHistory: "尚無歷史版本。編輯後會自動保留舊內容。",
             .restoreNote: "還原此版本",
@@ -299,7 +297,6 @@ final class L10n {
             .noteName: "便签",
             .newNote: "新建便签",
             .closeNote: "关闭此便签",
-            .reopenNote: "重新打开",
             .noteHistory: "历史版本",
             .noHistory: "暂无历史版本。编辑后会自动保留旧内容。",
             .restoreNote: "恢复此版本",
@@ -404,7 +401,6 @@ final class L10n {
             .noteName: "Note",
             .newNote: "New Note",
             .closeNote: "Close Note",
-            .reopenNote: "Reopen",
             .noteHistory: "Version History",
             .noHistory: "No versions yet. Previous text is saved as you edit.",
             .restoreNote: "Restore Version",
@@ -509,7 +505,6 @@ final class L10n {
             .noteName: "メモ",
             .newNote: "新規メモ",
             .closeNote: "メモを閉じる",
-            .reopenNote: "再度開く",
             .noteHistory: "変更履歴",
             .noHistory: "編集すると以前の内容が保存されます。",
             .restoreNote: "この版を復元",
@@ -656,7 +651,6 @@ final class L10n {
             .noteName: "메모",
             .newNote: "새 메모",
             .closeNote: "메모 닫기",
-            .reopenNote: "다시 열기",
             .noteHistory: "버전 기록",
             .noHistory: "편집하면 이전 내용이 저장됩니다.",
             .restoreNote: "이 버전 복원",
@@ -928,7 +922,6 @@ final class L10n {
     static var noteName: String { string(.noteName) }
     static var newNote: String { string(.newNote) }
     static var closeNote: String { string(.closeNote) }
-    static var reopenNote: String { string(.reopenNote) }
     static var noteHistory: String { string(.noteHistory) }
     static var noHistory: String { string(.noHistory) }
     static var restoreNote: String { string(.restoreNote) }

@@ -5,6 +5,7 @@ final class NoteLibrary {
     private struct Index: Codable {
         var open = ["note"]
         var active = "note"
+        // Older builds require this field and expect the primary ID in one of the two arrays.
         var closed: [String] = []
     }
     private let key = "QuickNote.tabs.v1"
@@ -29,7 +30,6 @@ final class NoteLibrary {
 
     var active: String { index.active }
     var open: [String] { index.open }
-    var closed: [String] { index.closed }
     var current: NoteStore { store(for: active) }
 
     private func url(_ id: String) -> URL { directory.appendingPathComponent(id + ".md") }
@@ -55,10 +55,6 @@ final class NoteLibrary {
     }
 
     func select(_ id: String) {
-        if let i = index.closed.firstIndex(of: id) {
-            index.closed.remove(at: i)
-            index.open.append(id)
-        }
         guard index.open.contains(id) else { return }
         index.active = id
         persist()
@@ -67,11 +63,12 @@ final class NoteLibrary {
     func close() {
         guard open.count > 1, let position = open.firstIndex(of: active) else { return }
         let id = index.open.remove(at: position)
-        index.closed.insert(id, at: 0)
-        if id != "note", let store = stores[id] {
+        titles[id] = nil
+        if id == "note" {
+            index.closed.append(id)
+        } else if let store = stores[id] {
             store.whenSaved { [weak self, weak store] in
-                guard let self, let store, self.stores[id] === store, self.closed.contains(id) else { return }
-                self.titles[id] = Self.firstLine(store.text)
+                guard let self, let store, self.stores[id] === store else { return }
                 self.stores[id] = nil
             }
         }

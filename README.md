@@ -26,7 +26,7 @@
 
 ### 便签与收集
 
-- **便签与工具**。点击顶部叠页图标新建、切换、关闭或重新打开便签。单张时隐藏标签栏，多张时可在编辑区横滑。每张打开的便签都有自己的光标和撤销记录。关闭保留文件，暂存区由所有便签共用。
+- **便签与工具**。点击顶部叠页图标新建、切换或关闭便签。单张时隐藏标签栏，多张时可在编辑区横滑。每张打开的便签都有自己的光标和撤销记录。关闭便签后，Markdown 文件仍保存在本机。暂存区由所有便签共用。
 - **历史版本**。从叠页菜单选择历史版本，按时间预览、恢复或清空。连续编辑约每 30 秒保留一份旧内容，清空、恢复前会额外保留非空原文。每张最多 30 份，目标上限 64 MiB，至少保留最近一次快照。历史存放在本机，清空正文不会清除历史。
 - **选字收集**。在其他应用中选中文字，按 `⌃⌥⌘C` 追加到当前便签，菜单栏打勾反馈。首次使用按 macOS 提示允许辅助功能。部分应用不提供选中文本，可尝试系统「服务 → Collect in QuickNote」。不模拟复制，也不轮询剪贴板。
 - **截图识字**。按 `⌃⌥⌘O` 框选区域，按 Esc 取消。首次使用需允许屏幕录制。通过 Apple Vision 在本机识别，临时截图处理后删除。结果追加到发起操作时的便签。两个全局快捷键均可点键盘图标更改。
@@ -46,7 +46,7 @@
 
 | 快捷键 | 作用域 | 功能 |
 |---|---|---|
-| `⌘T` / `⇧⌘T` | 面板内 | 新建 / 重新打开最近关闭的便签 |
+| `⌘T` | 面板内 | 新建便签 |
 | `⌃Tab` / `⌃⇧Tab` | 面板内 | 下一张 / 上一张 |
 | `⌃⌥⌘C` / `⌃⌥⌘O` | 全局 | 收集选中文字 / 截图识字 |
 | `⌘N` | 全局 | 显示 / 隐藏面板（可自定义） |
@@ -108,7 +108,7 @@ Open the stack menu for the new tools. The editor starts in single-column mode.
 
 ### Notes and capture
 
-Use the stack icon for notes and version history. The tab strip appears with two or more notes. Swipe horizontally in the editor or use Control-Tab. Close keeps a note available for reopening. The first note remains in `note.md` for compatibility with Classic. Other files live in `Notes/`. Local snapshots in `History/` and `Notes/History/` are limited to 30 per note, targeting 64 MiB and retaining the newest snapshot. Clear history separately from the text.
+Use the stack icon for notes and version history. The tab strip appears with two or more notes. Swipe horizontally in the editor or use Control-Tab. Closing a tab keeps its Markdown file on disk. The first note remains in `note.md` for compatibility with Classic. Other files live in `Notes/`. Local snapshots in `History/` and `Notes/History/` are limited to 30 per note, targeting 64 MiB and retaining the newest snapshot. Clear history separately from the text.
 
 Collect Selection uses Accessibility on demand. Apps that do not expose selected text may support **Services → Collect in QuickNote**. Capture Text uses the system region picker and local Vision OCR with Screen Recording permission. Esc cancels. Results go to the note active when capture started. Customize both global shortcuts in keyboard settings.
 
@@ -128,7 +128,7 @@ Drop files on the text to insert paths, or over the bottom divider to expand the
 
 | Shortcut | Scope | Action |
 |---|---|---|
-| `⌘T` / `⇧⌘T` | Panel | New note / reopen last closed note |
+| `⌘T` | Panel | New note |
 | `⌃Tab` / `⌃⇧Tab` | Panel | Next / previous tab |
 | `⌃⌥⌘C` / `⌃⌥⌘O` | Global | Collect Selection / Capture Text |
 | `⌘N` | Global | Show / hide panel (customizable) |

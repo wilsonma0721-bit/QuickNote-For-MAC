@@ -160,7 +160,6 @@ final class FloatingPanel: NSPanel {
             return true
         }
         if flags == .command && code == kVK_ANSI_T { content.addTab(); return true }
-        if flags == [.command, .shift] && code == kVK_ANSI_T { content.reopenTab(); return true }
         if code == kVK_Tab && (flags == .control || flags == [.control, .shift]) {
             content.stepTab(flags.contains(.shift) ? -1 : 1)
             return true

@@ -1047,7 +1047,6 @@ extension NoteContentView {
     func selectTab(_ id: String) { switchTab { library.select(id) } }
     @objc func addTab() { switchTab { library.create() } }
     @objc func closeTab() { switchTab { library.close() } }
-    func reopenTab() { if let id = library.closed.first { selectTab(id) } }
 
     func stepTab(_ delta: Int) {
         let ids = library.open
@@ -1064,43 +1063,40 @@ extension NoteContentView {
         if let id = sender.representedObject as? String { selectTab(id) }
     }
 
-    @objc private func showNotes() {
+    private func notesMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        @discardableResult func item(_ name: String, _ action: Selector, in parent: NSMenu) -> NSMenuItem {
-            let entry = parent.addItem(withTitle: name, action: action, keyEquivalent: "")
+        @discardableResult func item(_ name: String, _ action: Selector) -> NSMenuItem {
+            let entry = menu.addItem(withTitle: name, action: action, keyEquivalent: "")
             entry.target = self
             return entry
         }
-        item(L10n.newNote + "    ⌘T", #selector(addTab), in: menu)
-        item(L10n.closeNote, #selector(closeTab), in: menu).isEnabled = library.open.count > 1
-        if !library.closed.isEmpty {
-            let submenu = NSMenu()
-            for id in library.closed {
-                item(title(for: id), #selector(chooseNote(_:)), in: submenu).representedObject = id
-            }
-            menu.addItem(withTitle: L10n.reopenNote, action: nil, keyEquivalent: "").submenu = submenu
-        }
+        item(L10n.newNote + "    ⌘T", #selector(addTab))
+        item(L10n.closeNote, #selector(closeTab)).isEnabled = library.open.count > 1
         menu.addItem(.separator())
-        item(L10n.noteHistory + "…", #selector(showHistory), in: menu)
-        item(L10n.collectText + "    " + HotKeyCombo.collect.displayString, #selector(collect), in: menu)
-        item(L10n.captureText + "    " + HotKeyCombo.ocr.displayString, #selector(capture), in: menu)
+        item(L10n.noteHistory + "…", #selector(showHistory))
+        item(L10n.collectText + "    " + HotKeyCombo.collect.displayString, #selector(collect))
+        item(L10n.captureText + "    " + HotKeyCombo.ocr.displayString, #selector(capture))
         menu.addItem(.separator())
         menu.group(Tools.editorTools, editorMenu())
         menu.group(Tools.workspaces, workspaceMenu())
         menu.group(Tools.clipboard, ClipboardHistory.shared.menu())
         if let makeWindowMenu { menu.group(Tools.windowOptions, makeWindowMenu()) }
-        let background = item(L10n.stableTransparency, #selector(toggleStableTransparency), in: menu)
+        let background = item(L10n.stableTransparency, #selector(toggleStableTransparency))
         background.state = effectView.stable ? .on : .off
         if library.open.count > 1 {
             menu.addItem(.separator())
             for id in library.open {
-                let entry = item(title(for: id), #selector(chooseNote(_:)), in: menu)
+                let entry = item(title(for: id), #selector(chooseNote(_:)))
                 entry.representedObject = id
                 entry.state = id == library.active ? .on : .off
             }
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: notesButton.bounds.maxY + 4), in: notesButton)
+        return menu
+    }
+
+    @objc private func showNotes() {
+        notesMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: notesButton.bounds.maxY + 4), in: notesButton)
     }
 
     @objc private func collect() { onCollect?() }

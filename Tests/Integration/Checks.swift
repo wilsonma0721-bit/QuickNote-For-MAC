@@ -105,10 +105,6 @@ extension NoteContentView {
         check(editor.string == initial, "late OCR does not edit wrong tab")
         stepTab(1)
         check(editor.string == "two\nOCR", "delayed append")
-        closeTab()
-        check(tabs.isHidden && editor.string == initial, "close")
-        reopenTab()
-        check(editor.string == "two\nOCR" && library.active == second, "reopen")
         appendCapture("中文🙂", to: second)
         check(editor.string == "two\nOCR\n中文🙂", "capture")
         testClear()
@@ -118,6 +114,20 @@ extension NoteContentView {
         check(loaded.active == second && loaded.current.text == editor.string, "relaunch active")
         loaded.select(note)
         check(loaded.current.text == initial, "classic note preserved")
+        let file = library.current.fileURL
+        let beforeClose = editor.string
+        closeTab()
+        library.flush()
+        check(tabs.isHidden && editor.string == initial, "close")
+        check((try? String(contentsOf: file, encoding: .utf8)) == beforeClose, "close keeps note on disk")
+        let shortcut = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift, .command],
+            timestamp: 0, windowNumber: window!.windowNumber, context: nil, characters: "T",
+            charactersIgnoringModifiers: "T", isARepeat: false, keyCode: 17)!
+        check(!window!.performKeyEquivalent(with: shortcut) && library.open == [note], "former shortcut is inactive")
+        let menu = notesMenu()
+        check(menu.items[2].isSeparatorItem && menu.items[3].title == L10n.noteHistory + "…", "simplified menu keeps history")
+        selectTab(second)
+        check(library.open == [note] && library.active == note, "stale selection ignored")
         let start = Date()
         for i in 0..<50 {
             addTab()
@@ -135,9 +145,13 @@ extension NoteContentView {
         selectTab(ids[0])
         closeTab()
         RunLoop.main.run(until: Date().addingTimeInterval(0.15))
-        reopenTab()
-        check(editor.string == "tab-0", "reopen after buffer release")
+        let restored = NoteLibrary(primary: NoteStore(fileURL: NoteStore.shared.fileURL), defaults: preferences)
+        check(restored.open == library.open && !restored.open.contains(ids[0]), "closed tab stays closed after restart")
         selectTab(note)
+        restored.select(note)
+        restored.close()
+        let withoutPrimary = NoteLibrary(primary: NoteStore(fileURL: NoteStore.shared.fileURL), defaults: preferences)
+        check(withoutPrimary.open == restored.open && !withoutPrimary.open.contains(note), "restart with primary tab closed")
     }
 }
 
