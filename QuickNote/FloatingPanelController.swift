@@ -214,7 +214,7 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
         return safeFrame(frame)
     }
 
-    /// 安全校正：與任一螢幕 visibleFrame 至少保留標題列可拖区域重疊；
+    /// 安全校正：標題列與可用的編輯區都必須落在螢幕內。
     /// 完全出界 → 夾回主螢幕。只在恢復/螢幕變更時呼叫，不干預使用者拖曳。
     private func clampFrameToScreens() {
         guard !NSScreen.screens.isEmpty else { return }   // 螢幕瞬時為空：不動視窗
@@ -226,6 +226,10 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
     }
 
     private static func safeFrame(_ frame: NSRect) -> NSRect {
+        safeFrame(frame, screens: NSScreen.screens.map(\.visibleFrame), fallback: fallbackVisibleFrame())
+    }
+
+    static func safeFrame(_ frame: NSRect, screens: [NSRect], fallback: NSRect) -> NSRect {
         var f = frame
         // 座標非有限值（存檔損壞）→ 直接回預設位置
         if !f.origin.x.isFinite || !f.origin.y.isFinite
@@ -233,28 +237,32 @@ final class FloatingPanelController: NSObject, NoteContentViewDelegate {
             return defaultFrame()
         }
         let minimum = FloatingPanel.minimumSize
-        let screens = NSScreen.screens.map(\.visibleFrame)
-        let limit = screens.reduce(fallbackVisibleFrame()) { $0.union($1) }
+        let limit = screens.reduce(fallback) { $0.union($1) }
         f.size.width = min(max(f.width, minimum.width), limit.width)
         f.size.height = min(max(f.height, minimum.height), limit.height)
 
-        // 標題列須保留 ≥60×20 可拖拽交集（只露 1px 不算可見）
+        // A draggable strip alone can leave the entire editor below the display.
+        // Keep intentional overlap between displays if a usable panel remains.
         let titleBar = NSRect(x: f.minX, y: f.maxY - 40, width: f.width, height: 40)
-        let overlaps = screens.contains {
-            let inter = $0.intersection(titleBar)
-            return inter.width >= 60 && inter.height >= 20
+        var vf = fallback
+        var best: CGFloat = 0
+        for screen in screens {
+            let title = screen.intersection(titleBar)
+            let visible = screen.intersection(f)
+            if title.width >= 60, title.height >= 20,
+               visible.width >= min(minimum.width, screen.width),
+               visible.height >= min(minimum.height, screen.height) { return f }
+            let area = visible.width * visible.height
+            if area > best {
+                best = area
+                vf = screen
+            }
         }
-        if overlaps { return f }
 
-        // 出界：夾回主螢幕右上預設區
-        let vf = fallbackVisibleFrame()
         f.size.width = min(f.width, vf.width)
         f.size.height = min(f.height, vf.height)
         f.origin.x = min(max(f.minX, vf.minX), vf.maxX - f.width)
         f.origin.y = min(max(f.minY, vf.minY), vf.maxY - f.height)
-        if !vf.intersects(f) {
-            f.origin = NSPoint(x: vf.maxX - f.width - 24, y: vf.maxY - f.height - 60)
-        }
         return f
     }
 }

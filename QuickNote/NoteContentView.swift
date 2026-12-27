@@ -254,7 +254,6 @@ final class NoteContentView: NSView {
     }
 
     private func configure(_ textView: NoteEditor, initialText: String) {
-        textView.string = initialText
         textView.isRichText = false
         textView.importsGraphics = false
         textView.allowsUndo = true
@@ -267,11 +266,15 @@ final class NoteContentView: NSView {
         textView.isAutomaticTextReplacementEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.textContainerInset = NSSize(width: 8, height: 8)
-        textView.delegate = self
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
+        textView.minSize = .zero
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainer?.widthTracksTextView = true
+        textView.setFrameSize(NSSize(width: max(280, scrollView.contentSize.width), height: max(1, scrollView.contentSize.height)))
+        textView.string = initialText
+        textView.delegate = self
 
         textView.registerForDraggedTypes(textView.registeredDraggedTypes + [.fileURL])
         textView.onFileHover = { [weak self] point in self?.hoverFiles(at: point) }
@@ -283,6 +286,8 @@ final class NoteContentView: NSView {
         editors[library.active] = textView
         scrollView.onPinch = { [weak self] delta in self?.changeFont(Editing.size * (1 + delta)) }
         scrollView.onSwipe = { [weak self] delta in self?.stepTab(delta) }
+        scrollView.contentView.wantsLayer = true
+        scrollView.contentView.canDrawSubviewsIntoLayer = true
         scrollView.documentView = textView
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = false
@@ -359,11 +364,23 @@ final class NoteContentView: NSView {
         return maxScroll > 0 ? clip.bounds.origin.y / maxScroll : 0
     }
 
+    private func restoreViewport(_ point: NSPoint) {
+        let clip = scrollView.contentView
+        guard clip.bounds.width > 0, clip.bounds.height > 0 else { return }
+        if textView.frame.width != clip.bounds.width {
+            textView.setFrameSize(NSSize(width: clip.bounds.width, height: max(textView.frame.height, clip.bounds.height)))
+        }
+        let target = NSRect(origin: point, size: clip.bounds.size)
+        clip.scroll(to: clip.constrainBoundsRect(target).origin)
+        scrollView.reflectScrolledClipView(clip)
+        textView.setNeedsDisplay(textView.visibleRect)
+        clip.needsDisplay = true
+    }
+
     private func restoreEditorScroll(_ fraction: CGFloat) {
         let clip = scrollView.contentView
         let maxScroll = max(textView.frame.height - clip.bounds.height, 0)
-        clip.scroll(to: NSPoint(x: 0, y: fraction * maxScroll))
-        scrollView.reflectScrolledClipView(clip)
+        restoreViewport(NSPoint(x: 0, y: min(1, max(0, fraction)) * maxScroll))
     }
 
     /// 工具列按鈕 / 面板快捷鍵 / 主選單共用入口
@@ -1035,12 +1052,12 @@ extension NoteContentView {
         }
         let origin = textView.savedOrigin
         scrollView.documentView = textView
+        if isSplit { latexPreviewView.clearDocument() }
         refreshEditing()
         refreshTabs()
         layoutDidChange()
         layoutSubtreeIfNeeded()
-        scrollView.contentView.scroll(to: origin)
-        scrollView.reflectScrolledClipView(scrollView.contentView)
+        restoreViewport(origin)
         focusEditor()
     }
 
@@ -1243,6 +1260,14 @@ extension NoteContentView {
     private func editorMenu() -> NSMenu {
         let menu = NSMenu()
         menu.command(Tools.split, checked: isSplit) { [weak self] in self?.toggleSplit() }
+        if XeLaTeX.isDocument(textView.string) && XeLaTeX.installed {
+            let active = !UserDefaults.standard.bool(forKey: XeLaTeX.disabled)
+            menu.command(Tools.typeset, checked: active) { [weak self] in
+                UserDefaults.standard.set(active, forKey: XeLaTeX.disabled)
+                guard let self, self.isSplit || self.isLatexRendered else { return }
+                self.latexPreviewView.render(text: self.textView.string)
+            }
+        }
         menu.command(Tools.stats) { [weak self] in
             guard let text = self?.textView.string else { return }
             DispatchQueue.global(qos: .userInitiated).async {

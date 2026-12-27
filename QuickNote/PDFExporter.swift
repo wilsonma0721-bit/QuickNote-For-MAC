@@ -65,6 +65,24 @@ final class PDFExporter: NSObject, WKNavigationDelegate, WKScriptMessageHandler 
             })
             return
         }
+        if XeLaTeX.enabled(for: markdown) {
+            XeLaTeX.render(markdown) { pdf in
+                guard let pdf else {
+                    exportWeb(markdown, to: destinationURL, completion: completion)
+                    return
+                }
+                completion(Result {
+                    try pdf.write(to: destinationURL, options: .withoutOverwriting)
+                    return destinationURL
+                })
+            }
+            return
+        }
+        exportWeb(markdown, to: destinationURL, completion: completion)
+    }
+
+    private static func exportWeb(_ markdown: String, to destinationURL: URL,
+                                  completion: @escaping (Result<URL, Error>) -> Void) {
         let exporter = PDFExporter()
         activeExporters.insert(exporter)
         exporter.start(markdown: markdown, to: destinationURL, completion: completion)

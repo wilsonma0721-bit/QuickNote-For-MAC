@@ -33,6 +33,9 @@ enum Tools {
     static var remember: String { label("临时记录复制内容", "暫存複製內容", "Remember Copies in Memory", "コピー内容を一時保存", "복사 내용 임시 보관") }
     static var stats: String { label("字数统计", "字數統計", "Text Statistics", "文字数", "글자 수") }
     static var counts: String { label("汉字 / 英文单词 / 字符 / 行", "漢字 / 英文單字 / 字元 / 行", "Han characters / English words / Characters / Lines", "漢字 / 英単語 / 文字 / 行", "한자 / 영어 단어 / 문자 / 줄") }
+    static var typeset: String { label("完整文档排版", "完整文件排版", "Use XeLaTeX for Documents", "文書に XeLaTeX を使用", "문서에 XeLaTeX 사용") }
+    static var compiling: String { label("正在排版…", "正在排版…", "Typesetting with XeLaTeX…", "XeLaTeX で組版中…", "XeLaTeX 조판 중…") }
+    static var simplified: String { label("完整排版不可用，显示简化预览", "完整排版無法使用，顯示簡化預覽", "XeLaTeX unavailable · Simplified preview", "XeLaTeX 使用不可・簡易プレビュー", "XeLaTeX 사용 불가 · 간단한 미리보기") }
     static var split: String { label("实时分屏预览", "即時分割預覽", "Live Split Preview", "ライブ分割プレビュー", "실시간 분할 미리보기") }
     static var formulaPNG: String { label("复制公式为透明 PNG", "複製公式為透明 PNG", "Copy Formula as Transparent PNG", "数式を透過PNGでコピー", "수식을 투명 PNG로 복사") }
     static var snippets: String { label("公式补全", "公式補全", "Math Templates", "数式補完", "수식 자동 완성") }

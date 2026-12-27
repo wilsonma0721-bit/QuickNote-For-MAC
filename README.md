@@ -16,7 +16,8 @@
 
 顶部叠页图标集中放置新工具，编辑区默认保持单栏。
 
-- **编辑与预览** 支持实时分屏 Markdown 和 LaTeX，含表格、任务列表、标题、代码块。右键单个公式，选「复制公式为透明 PNG」。预览和 PDF 沿用在线加载的排版资源，离线时预览可能降级为原文和 Unicode 符号。
+- **编辑与预览** 支持实时分屏 Markdown 和 LaTeX，含表格、任务列表、标题、代码块。右键单个公式，选「复制公式为透明 PNG」。Markdown 和行内公式预览使用在线排版资源，离线时可能显示原文和 Unicode 符号。
+- **完整文档排版** 从 v1.5.3 起，含有 `\documentclass` 和完整 document 环境的单文件笔记，在已安装 MacTeX 的 Mac 上可按 ⌘⇧L 在面板内预览，按 ⌘⇧E 导出相同排版的 PDF。QuickNote 自动调用本机的 XeLaTeX 和 xdvipdfmx，支持中文排版、TikZ、自定义命令和交叉引用。排版在隔离目录中运行，不读取用户的外部图片或其他文件。缺少环境、编译失败或文档超过 4 MiB 时改用简化排版。需要右键复制单个公式时，在「编辑与预览」关闭「完整文档排版」。
 - **输入辅助** 在行末输入 `/frac`、`/sqrt`、`/sum`、`/int`、`/lim` 或 `/vec`，按 Tab 插入模板。单独一行输入 `128*36=`，看到 4608 后按 Tab 接受。计算使用浮点数，支持四则运算和括号。代码高亮自动匹配 Swift、Python、JavaScript 常用语法和围栏代码块。为保持速度，长度达到 20 万 UTF-16 单元时跳过高亮，每次最多标记 5,000 处。三项辅助均可关闭。
 - **字号与字数** 在编辑区双指捏合或用「编辑与预览」菜单调节 9–40 pt 字号。原窗口缩放键不变。字数统计按当前便签显示汉字、英文单词、字符和行数。
 - **工作区** 支持文件、图片、PDF、网页链接和文字。拖到正文保留原路径，拖到工作区保存副本，网址存为 .webloc，文字存为 .txt。可新建独立工作区、另存全部或选中项，重启后保留。右键选中项打包，ZIP 内含当前便签 Note.md 和选中资料。打包整个工作区要单独选择，输出到「下载」。
@@ -98,7 +99,8 @@ An always-on-top translucent frosted-glass panel: a real-time plain-text note ed
 
 Open the stack menu for the new tools. The editor starts in single-column mode.
 
-- **Editing & Preview** offers live split Markdown and LaTeX, including tables, tasks, headings and fenced code. Right-click a formula to copy a transparent PNG. Preview and PDF use online typesetting resources. Offline preview may fall back to plain text and Unicode.
+- **Editing & Preview** offers live split Markdown and LaTeX, including tables, tasks, headings and fenced code. Right-click a formula to copy a transparent PNG. Markdown and inline math use online rendering resources. Offline preview may fall back to plain text and Unicode.
+- **Full documents** Starting with v1.5.3, press ⌘⇧L to preview a standalone LaTeX document in QuickNote and ⌘⇧E to export the same pages. On Macs with MacTeX, QuickNote runs XeLaTeX and xdvipdfmx locally for Chinese typesetting, TikZ, custom commands and cross-references. Processing is confined to a temporary folder and system resources. External project files are unavailable. If the tools are missing, compilation fails or the note exceeds 4 MiB, QuickNote falls back to lightweight rendering. Turn off “Use XeLaTeX for Documents” in Editing & Preview to copy individual formulas.
 - **Typing** supports Tab to accept math templates (`/frac`, `/sqrt`, `/sum`, `/int`, `/lim`, `/vec`) and arithmetic suggestions such as `128*36=` on a line by itself. Calculations use floating-point arithmetic. Automatic syntax coloring recognizes common Swift, Python and JavaScript patterns and fenced blocks. Highlighting runs below 200,000 UTF-16 units, up to 5,000 tokens per pass. These features are individually switchable.
 - **Text size** is adjustable from 9 to 40 pt in the menu or with a pinch. Existing window zoom shortcuts still work. Statistics count Han characters, English words, characters and lines.
 - **Workspaces** store independent sets of copied files, images, PDFs, web links (.webloc) and text (.txt). Drop files on the editor to insert original paths. Save the whole shelf or just a selection as another workspace. Right-click selected items to ZIP them with the current Note.md in Downloads. A separate command includes the entire workspace.

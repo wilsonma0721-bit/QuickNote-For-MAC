@@ -199,3 +199,72 @@ func checkWindowTools() {
     controller.toggleFromHotKey()
     controller.shutdown()
 }
+
+extension NoteContentView {
+    func checkLongDocuments() {
+        let source = #"""
+        % !TeX program = xelatex
+        \documentclass{article}
+        \usepackage{tikz}
+        \begin{document}
+        \newcommand{\example}{QuickNote}
+        \example
+        \begin{tikzpicture}\draw (0,0) -- (1,1);\end{tikzpicture}
+        \newpage
+        Second page
+        \end{document}
+        """#
+        check(XeLaTeX.isDocument("\u{FEFF}" + source), "TeX header with comment and byte order mark")
+        check(!XeLaTeX.isDocument("~~~latex\n" + source + "\n~~~") &&
+              !XeLaTeX.isDocument(String(source.dropLast(20))), "Markdown and incomplete TeX stay lightweight")
+        addTab()
+        let first = library.active
+        let long = String(repeating: "長筆記 QuickNote 中文🙂 $x^2$\n", count: 2700)
+        textView.insertText(long, replacementRange: NSRange(location: 0, length: 0))
+        restoreViewport(NSPoint(x: 0, y: 1_000_000))
+        let end = scrollView.contentView.bounds.maxY
+        check(end > 32_768 && end <= textView.frame.height + 1, "clamp scroll origin in tall editor")
+        addTab()
+        let second = library.active
+        let short = String(repeating: "another note 中文\n", count: 511)
+        textView.insertText(short, replacementRange: NSRange(location: 0, length: 0))
+        var visible = true
+        for n in 0..<24 {
+            let isLong = n % 2 == 0
+            selectTab(isLong ? first : second)
+            let rect = textView.visibleRect
+            visible = visible && !textView.isHiddenOrHasHiddenAncestor && rect.height > 50 && rect.width > 100
+                && textView.string == (isLong ? long : short) && scrollView.documentView === textView
+                && textView.layoutManager!.glyphRange(forBoundingRect: rect, in: textView.textContainer!).length > 0
+        }
+        check(visible, "24 switches between tall editors preserve visible text")
+        closeTab()
+        closeTab()
+
+        guard XeLaTeX.installed else { return }
+        addTab()
+        textView.insertText(source, replacementRange: NSRange(location: 0, length: 0))
+        toggleLatexRender()
+        func native() -> PDFView? { latexPreviewView.subviews.compactMap { $0 as? PDFView }.first }
+        spin { native()?.document != nil || web(self)?.isHidden == false }
+        check(native()?.document?.pageCount == 2 && native()?.document?.string?.contains("QuickNote") == true
+              && native()?.isHidden == false, "QuickNote previews a two-page document with a macro and TikZ")
+        latexPreviewView.restoreScrollFraction(0.6)
+        var position: CGFloat?
+        latexPreviewView.scrollFraction { position = $0 }
+        spin { position != nil }
+        check(abs((position ?? 0) - 0.6) < 0.02, "PDF scroll position")
+        toggleLatexRender()
+        check(textView.string == source && !scrollView.isHidden, "typesetting preserves source")
+        let broken = source.replacingOccurrences(of: "Second page", with: #"\InvalidQuickNoteCommand"#)
+        textView.insertText(broken, replacementRange: NSRange(location: 0, length: textView.textStorage!.length))
+        toggleLatexRender()
+        spin { web(self)?.isHidden == false }
+        check(web(self)?.isHidden == false && native()?.document == nil && textView.string == broken,
+              "failed typesetting falls back without changing source")
+        toggleLatexRender()
+        toggleLatexRender()
+        closeTab()
+        check(!scrollView.isHidden && latexPreviewView.isHidden, "switching away cancels typesetting")
+    }
+}

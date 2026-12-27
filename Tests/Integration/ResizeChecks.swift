@@ -1,6 +1,18 @@
 import AppKit
 
 func testCorners() {
+    let main = NSRect(x: 0, y: 0, width: 1512, height: 950)
+    let left = NSRect(x: -1200, y: 0, width: 1200, height: 900)
+    let sliver = NSRect(x: -535, y: -733, width: 847, height: 769)
+    let restored = FloatingPanelController.safeFrame(sliver, screens: [main], fallback: main)
+    check(main.contains(restored) && restored.size == sliver.size, "recover panel with only title bar visible")
+    let across = NSRect(x: -470, y: 55, width: 847, height: 769)
+    let both = [main, left]
+    check(FloatingPanelController.safeFrame(across, screens: both, fallback: main) == across,
+          "preserve usable panel spanning displays")
+    let clipped = NSRect(x: -1050, y: -700, width: 600, height: 800)
+    check(left.contains(FloatingPanelController.safeFrame(clipped, screens: both, fallback: main)),
+          "recover title-only panel on its own external display")
     let controller = FloatingPanelController()
     controller.showIfHidden()
     let view = controller.contentView

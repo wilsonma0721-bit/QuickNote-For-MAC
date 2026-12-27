@@ -3,7 +3,7 @@
 //  QuickNote
 //
 //  LaTeX 公式渲染預覽（純 AppKit + 系統 WebKit，無第三方 Swift 依賴）：
-//  ・解析編譯器一律來自 LatexRenderEngine（與 PDF 匯出同源，結構完全一致）。
+//  ・完整文件可直接預覽本機排版的 PDF，其他內容使用 LatexRenderEngine。
 //  ・透明 WKWebView 疊毛玻璃：drawsBackground=false + CSS transparent；
 //    深淺色跟隨系統（viewDidChangeEffectiveAppearance → JS 換主題類）。
 //  ・載入策略：輕量占位「正在載入排版引擎…」，嚴格等 marked（非完整 LaTeX 時）、
@@ -17,12 +17,20 @@
 
 import AppKit
 import WebKit
+import PDFKit
 
 final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandler {
 
     private static let bridgeName = "latexBridge"
 
     private var webView: WKWebView?
+    private var webTop: NSLayoutConstraint?
+    private var pdfView: PDFView?
+    private var job: Progress?
+    private let status = NSTextField(labelWithString: "")
+    private var pendingFocus = false
+    private var previousWidth: CGFloat = 0
+    private var retriedWeb = false
     private let formulaImage = FormulaImage()
     private var pageLoaded = false
     private var pendingBase64: String?
@@ -35,6 +43,16 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        status.font = .systemFont(ofSize: 12, weight: .medium)
+        status.textColor = .secondaryLabelColor
+        status.isHidden = true
+        status.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(status)
+        NSLayoutConstraint.activate([
+            status.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            status.centerXAnchor.constraint(equalTo: centerXAnchor),
+            status.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor)
+        ])
         languageObserver = NotificationCenter.default.addObserver(
             forName: .quickNoteLanguageDidChange, object: nil, queue: .main
         ) { [weak self] _ in
@@ -45,6 +63,7 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     deinit {
+        job?.cancel()
         if let languageObserver {
             NotificationCenter.default.removeObserver(languageObserver)
         }
@@ -55,6 +74,7 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
 
     /// 語言切換：只更新 JS 語言變數並用快取的原始筆記重渲染，不重建 WebView。
     private func applyLanguageChange() {
+        if !status.isHidden { status.stringValue = job == nil ? Tools.simplified : Tools.compiling }
         guard let b64 = lastRenderedBase64 else { return }
         let lang = L10n.shared.current.rawValue
         webView?.evaluateJavaScript(
@@ -69,7 +89,99 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
 
     /// 渲染原始筆記（原始碼永遠只來自 textView.string）
     func render(text: String) {
+        job?.cancel()
+        job = nil
+        retriedWeb = false
+        status.isHidden = true
+        if XeLaTeX.enabled(for: text) {
+            pendingBase64 = nil
+            lastRenderedBase64 = nil
+            webView?.isHidden = true
+            let previous = nativeFraction
+            status.stringValue = Tools.compiling
+            status.isHidden = false
+            job = XeLaTeX.render(text) { [weak self] data in
+                guard let self else { return }
+                self.job = nil
+                if let data, let doc = PDFDocument(data: data), doc.pageCount > 0 {
+                    self.showPDF(doc, fraction: previous)
+                } else {
+                    self.renderWeb(text, simplified: true)
+                }
+            }
+        } else {
+            renderWeb(text, simplified: !UserDefaults.standard.bool(forKey: XeLaTeX.disabled) && XeLaTeX.isDocument(text))
+        }
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        if isHidden { clearDocument() }
+    }
+
+    func clearDocument() {
+        job?.cancel()
+        job = nil
+        pendingFocus = false
+        pendingBase64 = nil
+        lastRenderedBase64 = nil
+        pdfView?.document = nil
+        pdfView?.isHidden = true
+        status.isHidden = true
+        onRenderReady = nil
+    }
+
+    private func showPDF(_ doc: PDFDocument, fraction: CGFloat) {
+        let view = pdfView ?? PDFView(frame: bounds)
+        if pdfView == nil {
+            view.autoresizingMask = [.width, .height]
+            view.displayMode = .singlePageContinuous
+            view.displayDirection = .vertical
+            view.backgroundColor = .clear
+            view.displaysPageBreaks = true
+            view.unregisterDraggedTypes()
+            addSubview(view, positioned: .below, relativeTo: status)
+            pdfView = view
+        }
+        status.isHidden = true
+        view.isHidden = false
+        view.document = doc
+        previousWidth = 0
+        fitPDF()
+        view.layoutDocumentView()
+        restoreScrollFraction(fraction)
+        if pendingFocus { focusPreview() }
+        onRenderReady?()
+    }
+
+    private func fitPDF() {
+        guard let view = pdfView, !view.isHidden, bounds.width > 30, previousWidth != bounds.width,
+              let page = view.document?.page(at: 0) else { return }
+        previousWidth = bounds.width
+        view.scaleFactor = (bounds.width - 20) / max(1, page.bounds(for: .cropBox).width)
+    }
+
+    override func layout() {
+        super.layout()
+        fitPDF()
+    }
+
+    private var nativeFraction: CGFloat {
+        guard let view = pdfView, !view.isHidden, let doc = view.documentView,
+              let clip = doc.enclosingScrollView?.contentView else { return 0 }
+        let range = max(1, doc.frame.height - clip.bounds.height)
+        return min(1, max(0, clip.isFlipped ? clip.bounds.minY / range : 1 - clip.bounds.minY / range))
+    }
+
+    private func renderWeb(_ text: String, simplified: Bool) {
+        pdfView?.isHidden = true
+        pdfView?.document = nil
         ensureWebView()
+        webView?.isHidden = false
+        webTop?.constant = simplified ? 24 : 0
+        status.isHidden = !simplified
+        status.stringValue = simplified ? Tools.simplified : ""
+        if pendingFocus { focusPreview() }
         let b64 = Data(text.utf8).base64EncodedString()
         lastRenderedBase64 = b64
         let lang = L10n.shared.current.rawValue
@@ -86,6 +198,13 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
 
     /// 目前垂直捲動比例（0.0–1.0；不可捲動時 0）
     func scrollFraction(completion: @escaping (CGFloat) -> Void) {
+        if webView?.isHidden != false {
+            // If the user exits while waiting, keep the editor at its original location.
+            guard pdfView?.document != nil else { return }
+            let fraction = nativeFraction
+            DispatchQueue.main.async { completion(fraction) }
+            return
+        }
         if let wv = webView {
             wv.evaluateJavaScript("window.__scrollFraction ? window.__scrollFraction() : 0") { v, _ in
                 completion(CGFloat((v as? Double) ?? 0))
@@ -97,12 +216,23 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
 
     /// 依比例恢復捲動位置
     func restoreScrollFraction(_ f: CGFloat) {
+        if let view = pdfView, !view.isHidden, let doc = view.documentView,
+           let scroll = doc.enclosingScrollView {
+            let clip = scroll.contentView
+            let y = max(0, doc.frame.height - clip.bounds.height) * (clip.isFlipped ? f : 1 - f)
+            clip.scroll(to: NSPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(clip)
+            return
+        }
         webView?.evaluateJavaScript("window.__setScrollFraction && window.__setScrollFraction(\(f))",
                                     completionHandler: nil)
     }
 
     func focusPreview() {
-        window?.makeFirstResponder(webView)
+        pendingFocus = job != nil
+        if pendingFocus { window?.makeFirstResponder(nil) }
+        else if let view = pdfView, !view.isHidden { window?.makeFirstResponder(view) }
+        else { window?.makeFirstResponder(webView) }
     }
 
     // MARK: - 深淺色跟隨
@@ -135,9 +265,11 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
         wv.setValue(false, forKey: "drawsBackground")   // 透明底：露出毛玻璃
         // 註销拖放目標註冊：渲染態拖入檔案仍由 NoteContentView 收納，頁面絕不導航
         wv.unregisterDraggedTypes()
-        addSubview(wv)
+        addSubview(wv, positioned: .below, relativeTo: status)
+        let top = wv.topAnchor.constraint(equalTo: topAnchor)
+        webTop = top
         NSLayoutConstraint.activate([
-            wv.topAnchor.constraint(equalTo: topAnchor),
+            top,
             wv.bottomAnchor.constraint(equalTo: bottomAnchor),
             wv.leadingAnchor.constraint(equalTo: leadingAnchor),
             wv.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -149,6 +281,21 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
     }
 
     // MARK: - WKNavigationDelegate（連結與拖放安全）
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        pageLoaded = false
+        guard !retriedWeb, lastRenderedBase64 != nil else {
+            webView.navigationDelegate = nil
+            webView.removeFromSuperview()
+            self.webView = nil
+            webTop = nil
+            return
+        }
+        retriedWeb = true
+        pendingBase64 = lastRenderedBase64
+        webView.loadHTMLString(Self.makeHTML(isDark: isDarkAppearance, lang: L10n.shared.current),
+                               baseURL: URL(string: "https://cdn.jsdelivr.net"))
+    }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pageLoaded = true
@@ -189,7 +336,7 @@ final class LatexPreviewView: NSView, WKNavigationDelegate, WKScriptMessageHandl
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
-        guard message.name == Self.bridgeName else { return }
+        guard message.name == Self.bridgeName, webView?.isHidden == false, !isHidden else { return }
         if let dict = message.body as? [String: Any],
            (dict["status"] as? String) == "rendered" {
             onRenderReady?()
